@@ -206,21 +206,37 @@ export function withHeaders(
 }
 
 /**
- * Values shorter than this are not blanked out: they are not secrets, and
- * masking every occurrence of, say, `1` would turn "got 401" into nonsense.
+ * Below this length a header value is only blanked out where it stands alone.
+ * Length says nothing about whether a value is secret, but masking every
+ * occurrence of, say, `1` would turn "got 401" into nonsense.
  */
 export const MIN_REDACTED_LENGTH = 8;
 
+const escapeRegExp = (value: string) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /**
- * An error message with every secret-length header value blanked out. A
- * thrown error is printed verbatim, and nothing guarantees its text does not
- * quote a header.
+ * An error message with every header value blanked out. A thrown error is
+ * printed verbatim, and nothing guarantees its text does not quote a header.
+ *
+ * A long value is masked wherever it appears. A short one is masked only as a
+ * whole token (not inside a longer word or number), so a quoted credential of
+ * `"1"` is hidden while the status in "got 401" stays readable.
  */
 export function redact(text: string, headers: readonly Header[]): string {
   let out = text;
   for (const { value } of headers) {
-    if (value.length < MIN_REDACTED_LENGTH) continue;
-    out = out.split(value).join("<hidden>");
+    if (value.length === 0) continue;
+    out =
+      value.length >= MIN_REDACTED_LENGTH
+        ? out.split(value).join("<hidden>")
+        : out.replace(
+            new RegExp(
+              `(?<![A-Za-z0-9])${escapeRegExp(value)}(?![A-Za-z0-9])`,
+              "g",
+            ),
+            "<hidden>",
+          );
   }
   return out;
 }

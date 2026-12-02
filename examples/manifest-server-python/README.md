@@ -59,12 +59,16 @@ module constant too, so the table can keep its memoized queries:
 const headers = { Authorization: "Bearer s3cret" };
 const transport = { headers };
 
-<DataTableRemote
-  manifestEndpoint="http://localhost:8787/api/orders/schema"
-  pagination={pagination}
-  transport={transport}
-  manifestOptions={{ headers }}
-/>;
+export function OrdersWithKey() {
+  return (
+    <DataTableRemote
+      manifestEndpoint="http://localhost:8787/api/orders/schema"
+      pagination={pagination}
+      transport={transport}
+      manifestOptions={{ headers }}
+    />
+  );
+}
 ```
 
 A key in browser code is not a secret, so use this for local testing only.

@@ -222,11 +222,21 @@ describe("redaction", () => {
     ).toBe('bad value "<hidden>" twice <hidden>');
   });
 
-  it("leaves a short header value alone, so check details stay readable", () => {
+  it("leaves a short value alone inside a longer token, so details stay readable", () => {
     const short = [{ name: "X-Tenant", value: "1" }];
     expect(redact("endpoint requires credentials (got 401)", short)).toBe(
       "endpoint requires credentials (got 401)",
     );
+  });
+
+  it("blanks a short value where it stands alone", () => {
+    // Length is not proof that a value is not a credential.
+    const short = [{ name: "X-Api-Key", value: "a.b" }];
+    expect(redact('invalid header value "a.b" for key=a.b', short)).toBe(
+      'invalid header value "<hidden>" for key=<hidden>',
+    );
+    // The dot is literal, not a wildcard, and a longer word is left alone.
+    expect(redact("axb and a.bc", short)).toBe("axb and a.bc");
   });
 
   it("still blanks a real token next to a short value", () => {
