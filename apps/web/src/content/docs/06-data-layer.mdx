@@ -97,12 +97,12 @@ To check a whole endpoint rather than one response, see
 Nothing here requires TypeScript. A Go or Python service implements two `GET`
 endpoints:
 
-1. **The manifest**, as JSON valid against the manifest JSON Schema of the
-   spec version it sends in `version`, served at
-   `/schema/table-manifest.v<version>.json` (for the current version:
+1. **The manifest**, served from the service's own endpoint, as JSON valid
+   against the manifest JSON Schema for the spec version it sends in `version`.
+   The schema is published at `/schema/table-manifest.v<version>.json` (for the
+   current version:
    [`/schema/table-manifest.v0.0.1.json`](/schema/table-manifest.v0.0.1.json)).
-   See
-   [Manifest spec](/docs/headless#manifest-spec).
+   See [Manifest spec](/docs/headless#manifest-spec).
 2. **The list**, answering the [request format](#request-format) with the
    [response shape](#api-response-shape). SuperJSON is optional: send plain JSON
    with ISO timestamps. `DataTableRemote` detects the encoding and revives

@@ -78,11 +78,16 @@ describe("wire contract (spec 0.0.x)", () => {
     expect(sort).toBe("timing.dns.desc");
   });
 
-  it("states one encoding constraint per delimiter that can collide with a value", () => {
+  it("names its delimiter in each encoding constraint", () => {
     // The wording is prose and may be copy-edited freely; what is pinned is
     // that there is one constraint for the array delimiter (a checkbox value
     // may not contain it) and one for the slider/range delimiter (a bound may
     // not be negative), and that each names its delimiter, quoted.
+    //
+    // The other two delimiters constrain nothing, so they have no entry: the
+    // sort value is split at its last ".", which leaves a dotted column key
+    // intact, and the space delimiter is declared in the contract but the
+    // client never substitutes it when it encodes a value.
     const delimiters = [
       ...new Set([
         ARRAY_DELIMITER,
