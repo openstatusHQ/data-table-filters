@@ -303,8 +303,8 @@ export async function runEndpointConformance(
   // ── 4. Declared facets are actually computed ─────────────────────────────
 
   if (manifest.capabilities.facets) {
-    // Defensive: `facets` of `5` has already failed the shape check, and `in`
-    // on a number throws.
+    // Defensive: `facets` of `5` has already failed the shape check. Own keys
+    // only: `in` would count `constructor` and `toString` as computed.
     const meta = isRecord(first.meta) ? first.meta : {};
     const facets = isRecord(meta.facets) ? meta.facets : {};
     const expected =
@@ -321,7 +321,7 @@ export async function runEndpointConformance(
             column.filter?.type === "slider",
         )
         .map((column) => column.key);
-    const absent = expected.filter((key) => !(key in facets));
+    const absent = expected.filter((key) => !Object.hasOwn(facets, key));
     record(
       checks,
       absent.length === 0

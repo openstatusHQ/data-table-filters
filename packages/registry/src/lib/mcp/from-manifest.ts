@@ -359,9 +359,11 @@ export function createTableMCPHandlerFromManifest(
       capabilities: tool.manifest.capabilities,
     });
     if (!isContractValid(issues)) {
-      const first = issues.find((issue) => issue.severity === "error");
+      // Fixed text: an issue's path is built from upstream keys (a facet's
+      // column, for one), so it is not safe to pass on. The conformance CLI
+      // reports the details.
       throw new UpstreamError(
-        `The upstream data endpoint's response does not follow the list contract${first ? `: ${first.path ? `${first.path}: ` : ""}${first.message}` : ""}.`,
+        "The upstream data endpoint's response does not follow the list contract.",
       );
     }
     return payload as ListPayload;

@@ -206,12 +206,22 @@ export function withHeaders(
 }
 
 /**
- * An error message with every header value blanked out. A thrown error is
- * printed verbatim, and nothing guarantees its text does not quote a header.
+ * Values shorter than this are not blanked out: they are not secrets, and
+ * masking every occurrence of, say, `1` would turn "got 401" into nonsense.
+ */
+export const MIN_REDACTED_LENGTH = 8;
+
+/**
+ * An error message with every secret-length header value blanked out. A
+ * thrown error is printed verbatim, and nothing guarantees its text does not
+ * quote a header.
  */
 export function redact(text: string, headers: readonly Header[]): string {
   let out = text;
-  for (const { value } of headers) out = out.split(value).join("<hidden>");
+  for (const { value } of headers) {
+    if (value.length < MIN_REDACTED_LENGTH) continue;
+    out = out.split(value).join("<hidden>");
+  }
   return out;
 }
 

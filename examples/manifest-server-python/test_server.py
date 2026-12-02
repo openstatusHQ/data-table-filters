@@ -158,6 +158,12 @@ class ResponseShapeTest(ServerCase):
             self.assertEqual(len(self.list(size=raw)["data"]), server.DEFAULT_SIZE, raw)
         self.assertEqual(len(self.list(size="-1")["data"]), 1)
 
+    def test_size_with_thousands_of_digits_is_clamped(self) -> None:
+        # `int` refuses strings over 4300 digits; that was a 500.
+        self.assertEqual(len(self.list(size="9" * 5000)["data"]), server.MAX_SIZE)
+        self.assertEqual(len(self.list(size="-" + "9" * 5000)["data"]), 1)
+        self.assertEqual(len(self.list(size="0" * 5000 + "7")["data"]), 7)
+
     def test_unknown_and_view_state_params_are_ignored(self) -> None:
         baseline = self.list(size=5)
         for params in (
@@ -344,6 +350,14 @@ class PaginationTest(ServerCase):
         # A keyset cursor whose value does not fit SQLite's 64-bit INTEGER.
         huge = server.encode_cursor("amount", False, 2**70, "ord_00001")
         status, _, body = self.request("/api/orders", {"cursor": huge, "sort": "amount.asc"})
+        self.assertEqual(status, 400, body)
+
+    def test_zero_padded_timestamp_cursor_is_accepted(self) -> None:
+        stamp = 1_900_000_000_000
+        expected = self.list(size=5, cursor=stamp, direction="next")
+        padded = "0" * 20 + str(stamp)
+        self.assertEqual(self.list(size=5, cursor=padded, direction="next"), expected)
+        status, _, body = self.request("/api/orders", {"cursor": "0" * 20 + str(server.UNIX_MS_MAX + 1)})
         self.assertEqual(status, 400, body)
 
     def test_direction_prev_is_refused(self) -> None:

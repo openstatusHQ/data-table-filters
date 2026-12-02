@@ -167,7 +167,7 @@ and a `queryOptions.retry` you pass replaces the policy outright.
 The two statuses get different messages. A **401** means the credentials were
 missing or invalid: `DataTableRemote`'s default error slot says the table needs
 credentials, names the scheme, and points at `transport.headers` or a
-server-side proxy. A **403** means they were understood and refused, so the
+server-side proxy. A **403** means the server refused access, so the
 message says access was refused and points at the account's or token's
 permissions instead of telling a signed-in user to add a token. Pass
 `errorSlot` to render your own.
@@ -445,8 +445,10 @@ What the proxy does, and does not do:
 - **A network failure is a 502** with a JSON body that names neither the
   upstream URL nor any header.
 - **Upstream requests time out after 30 seconds.** The deadline covers the
-  whole exchange, body included; on expiry the request is aborted and the
-  table gets a 504 with the same kind of body. Change it with `timeoutMs`, or
+  whole exchange, body included; on expiry the request is aborted. If upstream
+  has not sent its response headers yet, the table gets a 504 with the same
+  kind of body; once they have arrived the response is already streaming (it
+  is never buffered), so the stream is cut short instead. Change it with `timeoutMs`, or
   pass `0` to disable it. A request the browser cancels is aborted upstream
   too.
 

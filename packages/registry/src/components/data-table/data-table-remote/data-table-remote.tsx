@@ -321,9 +321,9 @@ export function toColumnFilters(
  *
  * A 401 means the credentials were missing or invalid, so the message says
  * which ones the endpoint wants: from the manifest's `auth` when it is known,
- * then from the response's `WWW-Authenticate`. A 403 means they were
- * understood and refused, so telling that user to add a token would send them
- * the wrong way; the message points at permissions instead. A generic "failed
+ * then from the response's `WWW-Authenticate`. A 403 means the server refused
+ * access, so telling a signed-in user to add a token would send them the
+ * wrong way; the message points at permissions instead. A generic "failed
  * to fetch" here sent people looking for a network bug when the table simply
  * had no token.
  */
@@ -340,8 +340,8 @@ export function describeAuthFailure(
   if (error.status === 403) {
     return (
       `Access to this table was refused: ${error.url} answered 403. ` +
-      "The request's credentials were understood but do not grant access to it; " +
-      "check the permissions of the account or token it was sent with."
+      "The server does not grant access to it; if the request carried credentials, " +
+      "check the permissions of the account or token they belong to."
     );
   }
   const expected =

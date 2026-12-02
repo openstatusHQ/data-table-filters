@@ -48,8 +48,8 @@ export class DataTableFetchError extends Error {
  * A 401 or 403: the endpoint refused the request on account of its credentials.
  *
  * The two are different failures, and `status` says which: a 401 means the
- * credentials were missing or not valid, a 403 that they were understood and
- * do not grant access. Still a {@link DataTableFetchError}, so existing
+ * credentials were missing or not valid, a 403 that the server refused access
+ * (whether or not the request carried credentials). Still a {@link DataTableFetchError}, so existing
  * handling keeps working, but distinct so a caller can say "this table needs
  * credentials" instead of "the request failed".
  *
@@ -94,7 +94,7 @@ export function authFailureMessage(
 ): string {
   const code = `${status} ${statusText}`.trim();
   return status === 403
-    ? `Request to ${url} was refused (${code}): the credentials were understood but do not grant access`
+    ? `Request to ${url} was refused (${code}): the server does not grant access to it`
     : `Request to ${url} needs credentials (${code}): none were sent, or they were not valid`;
 }
 

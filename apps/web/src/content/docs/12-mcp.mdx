@@ -227,9 +227,10 @@ const handler = createTableMCPHandlerFromManifest({
 The agent never sees the key: it is not in any tool result, error or log
 line. When the upstream endpoint answers 401 or 403, the agent gets a message
 that begins "The upstream data endpoint rejected the credentials (HTTP 401)."
-as a tool error (or a JSON-RPC error when it is the manifest that was
-refused). Every error message is a fixed string: no upstream response body,
-manifest URL or header value is passed through.
+(or "(HTTP 403)") as a tool error, or a JSON-RPC error when it is the manifest
+that was refused. Every error message is fixed text, at most with the HTTP
+status filled in: no upstream response body, key from the response, manifest
+URL or header value is passed through.
 
 ### What the agent gets
 

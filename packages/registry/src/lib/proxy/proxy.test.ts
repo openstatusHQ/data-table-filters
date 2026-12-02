@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { createTableProxyHandler, type TableProxyOptions } from "./index";
 
@@ -520,6 +522,33 @@ describe("createTableProxyHandler", () => {
       );
       controller.abort();
       expect((await pending).status).toBe(502);
+    });
+
+    it("cuts a body that stalls after the headers short: the 200 is already sent", async () => {
+      // A real server and the real `fetch`, so the abort behaves as in production.
+      const server = createServer((_req, res) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.write('{"data":[');
+        // …and never finishes the body.
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, "127.0.0.1", resolve),
+      );
+      try {
+        const { port } = server.address() as AddressInfo;
+        const { GET } = createTableProxyHandler({
+          upstream: `http://127.0.0.1:${port}/orders`,
+          headers: { "x-api-key": SECRET },
+          timeoutMs: 200,
+        });
+        const response = await GET(request("/api/orders"));
+
+        expect(response.status).toBe(200);
+        await expect(response.text()).rejects.toThrow();
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     });
 
     it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])(

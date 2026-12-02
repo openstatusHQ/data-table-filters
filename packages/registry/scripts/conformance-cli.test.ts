@@ -222,6 +222,23 @@ describe("redaction", () => {
     ).toBe('bad value "<hidden>" twice <hidden>');
   });
 
+  it("leaves a short header value alone, so check details stay readable", () => {
+    const short = [{ name: "X-Tenant", value: "1" }];
+    expect(redact("endpoint requires credentials (got 401)", short)).toBe(
+      "endpoint requires credentials (got 401)",
+    );
+  });
+
+  it("still blanks a real token next to a short value", () => {
+    const mixed = [
+      { name: "X-Tenant", value: "1" },
+      { name: "X-Key", value: SECRET },
+    ];
+    expect(redact(`got 401 for key=${SECRET}`, mixed)).toBe(
+      "got 401 for key=<hidden>",
+    );
+  });
+
   it("prints an unexpected error as one line without header values", () => {
     const message = unexpectedErrorMessage(
       new Error(`boom\n  at Bearer ${SECRET}`),
@@ -660,6 +677,18 @@ describe("main: end to end", () => {
       "proxy refused X-Key=<hidden>",
     );
     expect(formatJson(report)).not.toContain(SECRET);
+  });
+
+  it("keeps a short header value from garbling the report", async () => {
+    // "1" is no secret; masking it turned "got 401" into "got 40<hidden>".
+    const report = await runConformanceCli({
+      manifestUrl: `${origin}/locked/schema`,
+      headers: [{ name: "X-Api-Key", value: "1" }],
+      json: false,
+    });
+    const detail = report.checks.find((c) => c.id === "responds")?.detail;
+    expect(detail).toContain("got 401");
+    expect(formatJson(report)).not.toContain("<hidden>");
   });
 
   it("times out a manifest that never answers, as a failed check", async () => {

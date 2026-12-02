@@ -501,7 +501,24 @@ describe("createTableMCPHandlerFromManifest", () => {
       const { handler } = setup({ list: { rows: [] } });
       const { body } = await query(handler, {});
       expect(body.result.isError).toBe(true);
-      expect(body.result.content[0].text).toMatch(/list contract.*data/);
+      expect(body.result.content[0].text).toBe(
+        "The upstream data endpoint's response does not follow the list contract.",
+      );
+    });
+
+    it("names no upstream-derived key when the contract breaks", async () => {
+      // A facet key comes from the upstream response, so it is not echoed.
+      const key = `leak_${SECRET}`;
+      const { handler } = setup({
+        list: { ...listBody, meta: { ...listBody.meta, facets: { [key]: 1 } } },
+      });
+      const { body } = await query(handler, {});
+      expect(body.result.isError).toBe(true);
+      const text: string = body.result.content[0].text;
+      expect(text).toBe(
+        "The upstream data endpoint's response does not follow the list contract.",
+      );
+      expect(text).not.toContain(SECRET);
     });
 
     it("reports an unreachable data endpoint", async () => {

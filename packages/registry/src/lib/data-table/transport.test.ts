@@ -211,7 +211,10 @@ describe("transportFetch", () => {
     const forbidden = await messageFor(403, "Forbidden");
     expect(forbidden).toContain("refused");
     expect(forbidden).toContain("403 Forbidden");
-    expect(forbidden).toContain("do not grant access");
+    expect(forbidden).toContain("the server does not grant access to it");
+    // A 403 can answer an anonymous request too, so nothing assumes
+    // credentials were sent.
+    expect(forbidden).not.toContain("credentials");
     expect(forbidden).not.toContain("needs credentials");
   });
 
@@ -243,7 +246,9 @@ describe("authFailureMessage", () => {
     expect(authFailureMessage("/x", 401)).toBe(
       "Request to /x needs credentials (401): none were sent, or they were not valid",
     );
-    expect(authFailureMessage("/x", 403)).toContain("refused (403)");
+    expect(authFailureMessage("/x", 403)).toBe(
+      "Request to /x was refused (403): the server does not grant access to it",
+    );
   });
 });
 

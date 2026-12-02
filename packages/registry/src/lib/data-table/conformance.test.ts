@@ -435,6 +435,24 @@ describe("runEndpointConformance", () => {
     expect(check(report, "facets").status).toBe("pass");
   });
 
+  it("does not count inherited members as computed facets", async () => {
+    // `"constructor" in {}` is true: a missing facet for such a column passed.
+    const report = await runEndpointConformance({
+      url: "https://api.example.com/logs",
+      manifest: {
+        ...manifest({ facets: true }),
+        capabilities: {
+          ...manifest({ facets: true }).capabilities,
+          facetedColumns: ["constructor", "toString"],
+        },
+      },
+      fetch: endpoint({ facets: {} }).fetch,
+    });
+    expect(check(report, "facets").status).toBe("fail");
+    expect(check(report, "facets").detail).toContain("constructor");
+    expect(check(report, "facets").detail).toContain("toString");
+  });
+
   it("skips the facet check when facets are not declared", async () => {
     const report = await runEndpointConformance({
       url: "https://api.example.com/logs",

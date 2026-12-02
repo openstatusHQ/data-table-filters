@@ -52,10 +52,22 @@ export function Orders() {
 ```
 
 The data endpoint defaults to the manifest URL with `/schema` removed. Started
-with `--api-key`, both requests need the header: pass a
-module-constant `transport={{ headers: { Authorization: "Bearer s3cret" } }}`, and
-`manifestOptions={{ headers: { Authorization: "Bearer s3cret" } }}`. A key in
-browser code is not a secret, so use this for local testing only.
+with `--api-key`, both requests need the header. Define the transport as a
+module constant too, so the table can keep its memoized queries:
+
+```tsx
+const headers = { Authorization: "Bearer s3cret" };
+const transport = { headers };
+
+<DataTableRemote
+  manifestEndpoint="http://localhost:8787/api/orders/schema"
+  pagination={pagination}
+  transport={transport}
+  manifestOptions={{ headers }}
+/>;
+```
+
+A key in browser code is not a secret, so use this for local testing only.
 
 Leaving out `pagination` also works. The default timestamp strategy sends
 `cursor=<epoch ms>&direction=next`, and the server answers in that mode: rows

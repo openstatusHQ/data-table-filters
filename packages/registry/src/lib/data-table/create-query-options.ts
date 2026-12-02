@@ -185,17 +185,21 @@ export function createDataTableQueryOptions<TData, TMeta>(
       ...Object.fromEntries(pagination.pageParamKeys.map((key) => [key, null])),
     });
 
-    // The client's own retry default, read when a page is fetched. The retry
-    // callback below has no access to the client, and the queryFn always runs
-    // before it is consulted, so this is how the auth exclusion layers on top
-    // of whatever the app configured instead of replacing it with a fixed
-    // count. Scoped to this options object, i.e. one query.
+    // The client's own retry default, read when a page is fetched: a
+    // `setQueryDefaults` entry for this key first, then the global default.
+    // The retry callback below has no access to the client, and the queryFn
+    // always runs before it is consulted, so this is how the auth exclusion
+    // layers on top of whatever the app configured instead of replacing it
+    // with a fixed count. Scoped to this options object, i.e. one query.
     let clientRetry: RetrySetting | undefined;
 
     return infiniteQueryOptions({
       queryKey: [config.queryKeyPrefix, stableKey],
       queryFn: async ({ pageParam, signal, client }) => {
-        clientRetry = client?.getDefaultOptions().queries?.retry as
+        clientRetry = (client?.getQueryDefaults([
+          config.queryKeyPrefix,
+          stableKey,
+        ]).retry ?? client?.getDefaultOptions().queries?.retry) as
           | RetrySetting
           | undefined;
         const serialize = config.searchParamsSerializer({

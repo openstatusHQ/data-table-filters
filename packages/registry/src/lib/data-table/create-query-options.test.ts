@@ -523,6 +523,38 @@ describe("default retry policy", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("prefers key-scoped defaults from setQueryDefaults over global ones", async () => {
+    const { fetchMock, options } = setup([500, 500, 500, 200]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryDelay: 0 } },
+    });
+    client.setQueryDefaults(["rows"], { retry: 3 });
+    await client.fetchInfiniteQuery(options({}));
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    const other = setup([500, 200]);
+    const strict = new QueryClient({
+      defaultOptions: { queries: { retry: 3, retryDelay: 0 } },
+    });
+    strict.setQueryDefaults(["rows"], { retry: false });
+    await expect(
+      strict.fetchInfiniteQuery(other.options({})),
+    ).rejects.toThrow();
+    expect(other.fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("still refuses to retry an auth error under a key-scoped default", async () => {
+    const { fetchMock, options } = setup([401]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retryDelay: 0 } },
+    });
+    client.setQueryDefaults(["rows"], { retry: 3 });
+    await expect(client.fetchInfiniteQuery(options({}))).rejects.toMatchObject({
+      name: "DataTableAuthError",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("lets a caller-supplied retry win", async () => {
     const { fetchMock, options } = setup([401, 200], { retry: 1 });
     const client = new QueryClient({

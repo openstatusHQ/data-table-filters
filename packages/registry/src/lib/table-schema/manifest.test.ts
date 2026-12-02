@@ -663,6 +663,8 @@ describe("fetchTableManifest", () => {
       expect(error.message).toContain(
         status === 401 ? "needs credentials" : "refused the request",
       );
+      // A 403 can answer an anonymous request, so it assumes no credentials.
+      if (status === 403) expect(error.message).not.toContain("credentials");
     },
   );
 

@@ -357,6 +357,10 @@ describe("describeAuthFailure on a 403", () => {
     expect(message).toContain("/api/logs/schema answered 403");
     expect(message).toContain("refused");
     expect(message).not.toContain("transport.headers");
+    // A 403 can answer an anonymous request: nothing claims credentials
+    // were sent or understood.
+    expect(message).not.toContain("understood");
+    expect(message).toContain("if the request carried credentials");
   });
 });
 

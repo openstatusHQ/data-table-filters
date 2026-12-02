@@ -430,7 +430,13 @@ def parse_size(raw: str | None) -> int:
     # raised. A negative size clamps to 1 like any other small one.
     if raw is None or not _is_ascii_digits(raw.removeprefix("-")):
         return DEFAULT_SIZE
-    return max(1, min(MAX_SIZE, int(raw)))
+    # `int` refuses more than 4300 digits, so clamp a long one before it gets
+    # there: past MAX_SIZE's length it is out of range either way.
+    digits = raw.removeprefix("-").lstrip("0") or "0"
+    if len(digits) > len(str(MAX_SIZE)):
+        return 1 if raw.startswith("-") else MAX_SIZE
+    value = -int(digits) if raw.startswith("-") else int(digits)
+    return max(1, min(MAX_SIZE, value))
 
 
 def encode_cursor(sort_key: str, desc: bool, value: Any, row_id: str) -> str:
@@ -527,10 +533,13 @@ class Store:
             raise BadRequest("backward pagination is not supported (backwardPagination: false)")
 
         if cursor and _is_ascii_digits(cursor):
-            # Beyond the last representable date it cannot be bound to SQLite.
-            if len(cursor) > len(str(UNIX_MS_MAX)) or int(cursor) > UNIX_MS_MAX:
+            # Leading zeros do not count against the length guard, which keeps
+            # `int` away from thousands of digits. Beyond the last
+            # representable date it cannot be bound to SQLite.
+            digits = cursor.lstrip("0") or "0"
+            if len(digits) > len(str(UNIX_MS_MAX)) or int(digits) > UNIX_MS_MAX:
                 raise BadRequest("malformed cursor")
-            page, next_cursor = self._timestamp_page(where3, params3, sort_key, desc, int(cursor), size)
+            page, next_cursor = self._timestamp_page(where3, params3, sort_key, desc, int(digits), size)
         else:
             page, next_cursor = self._keyset_page(where3, params3, sort_key, desc, cursor or None, size)
 

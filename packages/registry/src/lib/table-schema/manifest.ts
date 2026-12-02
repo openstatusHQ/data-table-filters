@@ -255,7 +255,7 @@ export class TableManifestError extends Error {
 
 /**
  * The manifest endpoint answered 401 (credentials missing or invalid) or 403
- * (credentials understood but refused). Distinct from {@link TableManifestError}'s other failures so a
+ * (access refused, whether or not credentials were sent). Distinct from {@link TableManifestError}'s other failures so a
  * client can say "this table needs credentials" rather than "failed to load".
  */
 export class TableManifestAuthError extends TableManifestError {
@@ -267,7 +267,7 @@ export class TableManifestAuthError extends TableManifestError {
   constructor(args: { status: number; url: string; scheme?: string }) {
     super(
       args.status === 403
-        ? `The table manifest at ${args.url} refused the request (403): the credentials were understood but do not grant access`
+        ? `The table manifest at ${args.url} refused the request (403): the server does not grant access to it`
         : `The table manifest at ${args.url} needs credentials (${args.status}${args.scheme ? `, ${args.scheme}` : ""})`,
     );
     this.name = "TableManifestAuthError";

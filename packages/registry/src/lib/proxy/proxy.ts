@@ -57,9 +57,12 @@ export type TableProxyOptions = {
   ) => boolean | Response | Promise<boolean | Response>;
   /**
    * Deadline for the whole upstream exchange, in milliseconds, including
-   * reading the body. On expiry the upstream request is aborted and the
-   * browser gets a 504. `0` disables it (the request then ends only when the
-   * client aborts or upstream answers). Default `30000`.
+   * reading the body. On expiry the upstream request is aborted. If upstream
+   * has not sent its response headers yet, the browser gets a 504; once they
+   * have arrived the 200 is already on its way (the body is streamed, never
+   * buffered), so the stream is cut short instead. `0` disables it (the
+   * request then ends only when the client aborts or upstream answers).
+   * Default `30000`.
    */
   timeoutMs?: number;
   /** Swappable `fetch`, for tests and for runtimes that wrap it. */
