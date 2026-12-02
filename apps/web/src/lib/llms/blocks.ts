@@ -130,6 +130,8 @@ export const BLOCK_GUIDANCE: Record<string, string> = {
     "You want to see a complete table running before wiring your own data. Ships a /example route: a table schema, a mock API that filters, computes facets and cursor-paginates in memory with the same semantics as the Drizzle handler, and the infinite table with URL state, command palette and row sheet. Installs every block it needs. Delete app/example when you have your own table.",
   "data-table-remote":
     "The table should render from an API endpoint rather than from per-column code — you own the data and publish only a schema. Serve a table manifest (schema, primaryKey, capabilities, actions) with createTableManifestHandler, then point <DataTableRemote /> at it: columns, filters, sheet fields and row identity are all derived, and anything the endpoint says it cannot compute (facets, counts, chart, backwards paging) degrades instead of rendering empty.",
+  "data-table-proxy":
+    "The endpoint the table reads from is on another origin and needs a long-lived API key, which must never reach the browser (transport.headers runs there; it is for short-lived per-user tokens). createTableProxyHandler({ upstream, headers, authorize }) is a same-origin GET route that adds the key server-side: export its GET from app/api/orders/route.ts and re-export it from app/api/orders/schema/route.ts, then point <DataTableRemote /> at /api/orders/schema. The upstream URL is fixed by config, browser cookies and Authorization are not forwarded, upstream set-cookie is stripped. Pass authorize to require a signed-in user: without it anyone who can reach the route reads the upstream data with your key.",
 };
 
 export type Recipe = {
@@ -207,7 +209,7 @@ export const RECIPES: Recipe[] = [
       "data-table-remote",
     ],
     notes:
-      'Serve a manifest with createTableManifest + createTableManifestHandler on the endpoint that owns the data, then render <DataTableRemote manifestEndpoint="/api/logs/schema" />. Pass initialManifest (a build-time snapshot or a server prefetch) to avoid a round trip before the first paint. Use the transport option for another origin, auth headers, or a plain-JSON API.',
+      'Serve a manifest with createTableManifest + createTableManifestHandler on the endpoint that owns the data, then render <DataTableRemote manifestEndpoint="/api/logs/schema" />. Pass initialManifest (a build-time snapshot or a server prefetch) to avoid a round trip before the first paint. Use the transport option for another origin, short-lived per-user auth tokens, or a plain-JSON API. If the upstream needs a long-lived API key, install data-table-proxy and mount createTableProxyHandler as a same-origin route (app/api/orders/route.ts plus app/api/orders/schema/route.ts re-exporting its GET) so the key stays on the server, with an authorize hook to require a signed-in user.',
   },
   {
     id: "actionable-table",

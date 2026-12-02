@@ -1,7 +1,11 @@
+import { DataTableAuthError } from "@dtf/registry/lib/data-table";
 import {
   createTableManifest,
+  TableManifestAuthError,
+  TableManifestError,
   type TableManifest,
 } from "@dtf/registry/lib/table-schema";
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { field } from "../../../lib/store/schema";
 import {
@@ -12,8 +16,10 @@ import {
 import {
   createRemoteSearchParamsSerializer,
   defaultDataEndpoint,
+  describeAuthFailure,
   schemaIdentity,
   toColumnFilters,
+  withoutAuthRetry,
   withoutReservedFilters,
 } from "./data-table-remote";
 
@@ -258,5 +264,101 @@ describe("withoutReservedFilters", () => {
       true,
     ]);
     expect(warnings).toHaveLength(1);
+  });
+});
+
+describe("describeAuthFailure", () => {
+  const rowsError = (scheme?: string) =>
+    new DataTableAuthError({
+      message: "denied",
+      status: 401,
+      url: "/api/logs",
+      ...(scheme ? { scheme } : {}),
+    });
+
+  it("returns null for anything that is not an auth failure", () => {
+    expect(describeAuthFailure(new Error("boom"))).toBeNull();
+    expect(describeAuthFailure(new TableManifestError("bad"))).toBeNull();
+    expect(describeAuthFailure("401")).toBeNull();
+  });
+
+  it("names the bearer scheme from the manifest", () => {
+    const message = describeAuthFailure(rowsError("Basic"), { type: "bearer" });
+    expect(message).toContain("needs credentials");
+    expect(message).toContain("/api/logs answered 401");
+    expect(message).toContain("bearer token");
+    expect(message).toContain("transport.headers");
+    expect(message).toContain("server-side proxy");
+  });
+
+  it("names the apiKey header from the manifest", () => {
+    expect(
+      describeAuthFailure(rowsError(), { type: "apiKey", header: "X-Api-Key" }),
+    ).toContain('API key in the "X-Api-Key" header');
+  });
+
+  it("falls back to the WWW-Authenticate scheme", () => {
+    expect(describeAuthFailure(rowsError("Bearer"))).toContain(
+      '"Bearer" credentials',
+    );
+    expect(
+      describeAuthFailure(rowsError("Bearer"), { type: "none" }),
+    ).toContain('"Bearer" credentials');
+  });
+
+  it("says only 'credentials' when nothing names a scheme", () => {
+    expect(describeAuthFailure(rowsError())).toContain("expects credentials.");
+  });
+
+  it("describes a manifest auth failure too", () => {
+    const error = new TableManifestAuthError({
+      status: 403,
+      url: "/api/logs/schema",
+      scheme: "Bearer",
+    });
+    expect(describeAuthFailure(error)).toContain(
+      "/api/logs/schema answered 403",
+    );
+  });
+});
+
+describe("withoutAuthRetry", () => {
+  const auth = new DataTableAuthError({
+    message: "denied",
+    status: 401,
+    url: "/api/logs",
+  });
+  const other = new Error("boom");
+
+  it("never retries an auth failure", () => {
+    const retry = withoutAuthRetry(new QueryClient());
+    expect(retry(0, auth)).toBe(false);
+  });
+
+  it("defaults to three retries for anything else", () => {
+    const retry = withoutAuthRetry(new QueryClient());
+    expect(retry(2, other)).toBe(true);
+    expect(retry(3, other)).toBe(false);
+  });
+
+  it("respects the client's numeric, boolean and function defaults", () => {
+    const numeric = withoutAuthRetry(
+      new QueryClient({ defaultOptions: { queries: { retry: 1 } } }),
+    );
+    expect(numeric(0, other)).toBe(true);
+    expect(numeric(1, other)).toBe(false);
+
+    const off = withoutAuthRetry(
+      new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+    );
+    expect(off(0, other)).toBe(false);
+
+    const fn = withoutAuthRetry(
+      new QueryClient({
+        defaultOptions: { queries: { retry: (count) => count < 5 } },
+      }),
+    );
+    expect(fn(4, other)).toBe(true);
+    expect(fn(0, auth)).toBe(false);
   });
 });

@@ -66,15 +66,18 @@
     "@types/node": "^22.20.1",
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
+    "ajv": "^8.18.0",
     "drizzle-orm": "^0.45.2",
     "jsdom": "^30.0.1",
     "prettier": "^3.5.3",
+    "tsx": "^4.21.0",
     "typescript": "^5",
     "vite-tsconfig-paths": "^6.1.1",
     "vitest": "^4.1.10"
   },
   "scripts": {
     "registry:build": "node scripts/transform-imports.mjs && cd dist && npx shadcn@latest build && cd .. && node scripts/copy-to-web.mjs && prettier --write public/r --log-level warn",
+    "conformance": "tsx scripts/conformance.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   }

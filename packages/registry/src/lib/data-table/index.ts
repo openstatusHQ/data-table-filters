@@ -30,7 +30,9 @@ export {
   getFacetedUniqueValues,
 } from "./faceted";
 export {
+  authSchemeFromHeader,
   coerceRowTimestamps,
+  DataTableAuthError,
   DataTableFetchError,
   defaultBaseUrl,
   isSafeKeyPath,

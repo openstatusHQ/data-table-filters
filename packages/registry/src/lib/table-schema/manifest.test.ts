@@ -6,10 +6,13 @@ import {
   createTableManifestHandler,
   DEFAULT_CAPABILITIES,
   fetchTableManifest,
+  isValidHeaderName,
   MANIFEST_LIMITS,
   manifestETag,
   parseTableManifest,
+  parseWwwAuthenticateScheme,
   TABLE_MANIFEST_VERSION,
+  TableManifestAuthError,
   TableManifestError,
   type TableManifest,
 } from "./manifest";
@@ -636,5 +639,152 @@ describe("fetchTableManifest", () => {
     }).catch((e) => e);
 
     expect(error).toBeInstanceOf(TableManifestError);
+  });
+
+  it.each([401, 403])(
+    "throws TableManifestAuthError on %i with the WWW-Authenticate scheme",
+    async (status) => {
+      const error = await fetchTableManifest("https://api.example.com/schema", {
+        fetch: (async () =>
+          new Response("", {
+            status,
+            headers: { "www-authenticate": 'Bearer realm="api"' },
+          })) as unknown as typeof fetch,
+      }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(TableManifestAuthError);
+      // Still a TableManifestError, so existing catch sites keep working.
+      expect(error).toBeInstanceOf(TableManifestError);
+      expect(error.status).toBe(status);
+      expect(error.url).toBe("https://api.example.com/schema");
+      expect(error.scheme).toBe("Bearer");
+      expect(error.message).toContain("needs credentials");
+    },
+  );
+
+  it("leaves scheme undefined when the 401 names none", async () => {
+    const error = await fetchTableManifest("https://api.example.com/schema", {
+      fetch: (async () =>
+        new Response("", { status: 401 })) as unknown as typeof fetch,
+    }).catch((e) => e);
+
+    expect(error).toBeInstanceOf(TableManifestAuthError);
+    expect(error.scheme).toBeUndefined();
+  });
+});
+
+// ── Version ─────────────────────────────────────────────────────────────────
+
+describe("manifest version", () => {
+  it("reads a manifest with no version as the current one", () => {
+    const { version: _version, ...rest } = manifest();
+    expect(parseTableManifest(rest).version).toBe(TABLE_MANIFEST_VERSION);
+  });
+
+  it.each([2, 0, "1", null])("rejects version %j", (version) => {
+    expect(() => parseTableManifest({ ...manifest(), version })).toThrow(
+      /Unknown manifest version/,
+    );
+  });
+
+  it("ignores unknown top-level fields", () => {
+    const parsed = parseTableManifest({ ...manifest(), futureField: { a: 1 } });
+    expect(parsed).not.toHaveProperty("futureField");
+    expect(parsed.primaryKey).toBe("uuid");
+  });
+});
+
+// ── Auth ────────────────────────────────────────────────────────────────────
+
+describe("auth", () => {
+  it("createTableManifest leaves auth out unless given", () => {
+    expect(manifest()).not.toHaveProperty("auth");
+  });
+
+  it.each([
+    { type: "none" as const },
+    { type: "bearer" as const },
+    { type: "apiKey" as const, header: "X-Api-Key" },
+  ])("createTableManifest and parseTableManifest carry $type", (auth) => {
+    const created = createTableManifest({
+      schema: tableSchema,
+      primaryKey: "uuid",
+      auth,
+    });
+    expect(created.auth).toEqual(auth);
+    expect(
+      parseTableManifest(JSON.parse(JSON.stringify(created))).auth,
+    ).toEqual(auth);
+  });
+
+  it("createTableManifest throws on an apiKey header no client can send", () => {
+    expect(() =>
+      createTableManifest({
+        schema: tableSchema,
+        primaryKey: "uuid",
+        auth: { type: "apiKey", header: "X Api Key" },
+      }),
+    ).toThrow(/not a valid HTTP header name/);
+  });
+
+  it("parseTableManifest drops extra fields from an auth object", () => {
+    const parsed = parseTableManifest({
+      ...manifest(),
+      auth: { type: "bearer", token: "secret" },
+    });
+    expect(parsed.auth).toEqual({ type: "bearer" });
+  });
+
+  it.each([
+    ["an unknown type", { type: "oauth2" }],
+    ["a non-object", "bearer"],
+    ["null", null],
+    ["an apiKey with no header", { type: "apiKey" }],
+    ["an apiKey with an invalid header", { type: "apiKey", header: "a:b" }],
+    ["an apiKey with a CRLF header", { type: "apiKey", header: "X\r\nY" }],
+    [
+      "an apiKey with an over-long header",
+      {
+        type: "apiKey",
+        header: "x".repeat(MANIFEST_LIMITS.maxHeaderNameLength + 1),
+      },
+    ],
+  ])("parseTableManifest drops %s with a warning", (_name, auth) => {
+    const onWarning = vi.fn();
+    const parsed = parseTableManifest({ ...manifest(), auth }, { onWarning });
+    expect(parsed).not.toHaveProperty("auth");
+    expect(onWarning).toHaveBeenCalledWith(
+      expect.stringContaining("Dropped the auth config"),
+    );
+  });
+});
+
+describe("isValidHeaderName", () => {
+  it("accepts RFC 9110 tokens", () => {
+    expect(isValidHeaderName("X-Api-Key")).toBe(true);
+    expect(isValidHeaderName("authorization")).toBe(true);
+  });
+
+  it("rejects everything else", () => {
+    expect(isValidHeaderName("")).toBe(false);
+    expect(isValidHeaderName("X Api")).toBe(false);
+    expect(isValidHeaderName("X:Api")).toBe(false);
+    expect(isValidHeaderName("X-Ä")).toBe(false);
+    expect(isValidHeaderName(42)).toBe(false);
+  });
+});
+
+describe("parseWwwAuthenticateScheme", () => {
+  it("reads the first scheme token", () => {
+    expect(parseWwwAuthenticateScheme('Bearer realm="x"')).toBe("Bearer");
+    expect(parseWwwAuthenticateScheme("Basic, Bearer")).toBe("Basic");
+  });
+
+  it("returns undefined for a missing or unusable header", () => {
+    expect(parseWwwAuthenticateScheme(null)).toBeUndefined();
+    expect(parseWwwAuthenticateScheme(undefined)).toBeUndefined();
+    expect(parseWwwAuthenticateScheme("")).toBeUndefined();
+    expect(parseWwwAuthenticateScheme('"x"')).toBeUndefined();
+    expect(parseWwwAuthenticateScheme("x".repeat(51))).toBeUndefined();
   });
 });

@@ -53,6 +53,11 @@ type TableManifest = {
   chart?: TableChartConfig;
   actions?: ActionDescriptor[];
   defaults?: { sort?; size?; columnVisibility? };
+  /** What the data endpoint needs. Absent means none. */
+  auth?:
+    | { type: "none" }
+    | { type: "bearer" }
+    | { type: "apiKey"; header: string };
 };
 ```
 
@@ -111,6 +116,53 @@ const handler = createTableManifestHandler((request) =>
 `createTableManifest` throws if `primaryKey` is not a column in the schema.
 Better to fail on the server than to ship a manifest whose rows the client
 cannot identify.
+
+## Manifest spec
+
+The manifest is a versioned, published format, not just a TypeScript type. The
+JSON Schema (draft 2020-12) is served at
+[`https://data-table.openstatus.dev/schema/table-manifest.v1.json`](/schema/table-manifest.v1.json),
+which is also its `$id`. Point a validator at it from any language. A test pins
+it to `parseTableManifest`, so the two cannot drift.
+
+**Compatibility.** `version` is the spec version, currently `1`
+(`TABLE_MANIFEST_VERSION`).
+
+- A new optional field does **not** bump it. Clients must ignore fields they do
+  not know, so an older client keeps working against a newer endpoint.
+- A breaking change bumps it. `parseTableManifest` gains a step that migrates
+  the older shape, so newer clients keep reading older endpoints.
+- A version the client does not know is rejected with a `TableManifestError`,
+  rather than rendered as a guess. A manifest with no `version` is read as `1`.
+
+The schema says what a conforming endpoint sends. The parser is more forgiving
+on the way in: it drops an unusable column, action or `auth` with a warning and
+throws only when nothing is renderable. A few rules cannot be expressed in JSON
+Schema and are checked only by the parser: column keys are unique, and
+`primaryKey`, `chart.columnKey` and `defaults` name columns that exist.
+
+**Auth.** `auth` declares what the **data** endpoint needs. It names the scheme
+and never carries a secret:
+
+```ts
+createTableManifest({
+  schema: tableSchema,
+  primaryKey: "uuid",
+  auth: { type: "apiKey", header: "X-Api-Key" }, // or { type: "bearer" }
+});
+```
+
+When the manifest or the rows answer 401 or 403, the client throws
+`TableManifestAuthError` or `DataTableAuthError` (both carry `status` and the
+scheme from `WWW-Authenticate`), does not retry, and `DataTableRemote`'s default
+error slot says the table needs credentials, names the scheme, and points at
+`transport.headers` or a server-side proxy. Pass `errorSlot` to render your own.
+
+**In another language.** Serve the manifest as JSON that validates against the
+schema, then implement the list endpoint from the
+[wire contract](/docs/data-layer#implementing-the-endpoint-in-another-language).
+`runEndpointConformance` (see [below](#proving-an-endpoint-conforms)) checks the
+result from the outside.
 
 ## Rendering it
 
@@ -277,6 +329,87 @@ import { manifest } from "./manifest"; // a build-time snapshot
 
 A cross-origin endpoint needs CORS, and its action `href`s need to be
 allow-listed — see [Trust boundary](#trust-boundary).
+
+`transport.headers` covers the rows. The manifest is fetched separately, so pass
+the same headers as `manifestOptions.headers` when it is protected too. A
+missing token surfaces as a credentials message, not a blank table — see
+[Manifest spec](#manifest-spec).
+
+## Key-protected endpoints
+
+`transport.headers` runs in the browser, so anything you put there is readable
+by whoever opens the page. The rule:
+
+- **A long-lived API key belongs in a proxy** — a route in your own app that adds
+  it on the server.
+- **`transport.headers` is for short-lived, per-user tokens** — the signed-in
+  user's session token, which they could read anyway.
+
+The `data-table-proxy` block is that route:
+
+```bash
+npx shadcn@latest add @data-table-filters/data-table-proxy
+```
+
+Mount it in two route files. The first holds the config and serves rows; the
+second re-exports the same `GET`, which serves the manifest because the request
+path ends in `/schema`:
+
+```ts
+// app/api/orders/route.ts
+import { createTableProxyHandler } from "@/lib/proxy";
+import { auth } from "@/lib/auth";
+
+export const { GET } = createTableProxyHandler({
+  // The data endpoint. The manifest is `${upstream}/schema` unless you pass
+  // `manifestUpstream`.
+  upstream: "https://api.example.com/orders",
+  // Evaluated per request, on the server. Never sent to the browser or logged.
+  headers: () => ({ authorization: `Bearer ${process.env.ORDERS_API_KEY}` }),
+  // Runs first. `false` is a 401; return a Response for anything else.
+  authorize: async () => !!(await auth()),
+});
+```
+
+```ts
+// app/api/orders/schema/route.ts
+export { GET } from "../route";
+```
+
+```tsx
+<DataTableRemote manifestEndpoint="/api/orders/schema" />
+```
+
+The table fetches `/api/orders/schema` and `/api/orders?…` from your origin, so
+no CORS is needed and the key never leaves the server.
+
+> **Without `authorize`, the proxy makes the upstream data readable by anyone
+> who can reach the route** — with your key. Leave it out only when the data is
+> public.
+
+What the proxy does, and does not do:
+
+- **GET only.** Anything else is a 405, and nothing is sent upstream.
+- **The upstream is fixed.** The URL comes from config — an absolute http(s) URL
+  with no query string. The request only picks between the data and manifest URL
+  and supplies the query string, which is forwarded verbatim; it cannot change
+  the host or the path. Redirects are not followed, so the key cannot be carried
+  somewhere else.
+- **Nothing from the browser by default.** Only `accept` and `if-none-match` are
+  forwarded. Cookies and `authorization` go upstream only when listed in
+  `forwardHeaders: ["authorization"]`; your configured `headers` win over them.
+- **The response passes through.** Status, body and `content-type` are kept, and
+  an upstream 401 or 403 reaches the table as-is, so its error state shows.
+  `set-cookie`, hop-by-hop, `content-encoding`, `www-authenticate` and CORS
+  headers are stripped.
+- **A network failure is a 502** with a JSON body that names neither the
+  upstream URL nor any header.
+
+`createTableProxyHandler` returns `{ GET, data, manifest }`. `data` and
+`manifest` always proxy to their one URL — mount those explicitly in a framework
+that routes differently, or when your data route's own path ends in `/schema`.
+All three are `(request: Request) => Promise<Response>`, so they work anywhere
+the Fetch API does: Hono, Remix, Bun, Deno, Workers.
 
 ## Avoiding the round trip
 

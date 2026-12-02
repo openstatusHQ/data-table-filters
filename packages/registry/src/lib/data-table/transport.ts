@@ -44,6 +44,43 @@ export class DataTableFetchError extends Error {
   }
 }
 
+/**
+ * A 401 or 403: the endpoint needs credentials the request did not carry.
+ *
+ * Still a {@link DataTableFetchError}, so existing handling keeps working, but
+ * distinct so a caller can say "this table needs credentials" instead of
+ * "the request failed".
+ */
+export class DataTableAuthError extends DataTableFetchError {
+  /** The first scheme in `WWW-Authenticate` (`"Bearer"`), when one was sent. */
+  readonly scheme?: string;
+
+  constructor(args: {
+    message: string;
+    status: number;
+    url: string;
+    body?: string;
+    scheme?: string;
+  }) {
+    super(args);
+    this.name = "DataTableAuthError";
+    if (args.scheme) this.scheme = args.scheme;
+  }
+}
+
+/**
+ * The first scheme token of a `WWW-Authenticate` header (`Bearer realm="x"` →
+ * `"Bearer"`). The same rule as the manifest's `parseWwwAuthenticateScheme`,
+ * repeated because this block does not depend on the schema block.
+ */
+export function authSchemeFromHeader(
+  header: string | null | undefined,
+): string | undefined {
+  if (!header) return undefined;
+  const scheme = header.trim().split(/[\s,]/, 1)[0] ?? "";
+  return /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,50}$/.test(scheme) ? scheme : undefined;
+}
+
 // ── Response parsing ────────────────────────────────────────────────────────
 
 export type ResponseParser<TData, TMeta> = (
@@ -299,6 +336,17 @@ export async function transportFetch<TData, TMeta>(
     credentials: transport?.credentials,
     signal: init?.signal,
   });
+
+  if (response.status === 401 || response.status === 403) {
+    throw new DataTableAuthError({
+      message:
+        `Request to ${url} needs credentials: ${response.status} ${response.statusText}`.trim(),
+      status: response.status,
+      url,
+      body: await readBodySnippet(response),
+      scheme: authSchemeFromHeader(response.headers.get("www-authenticate")),
+    });
+  }
 
   if (!response.ok) {
     throw new DataTableFetchError({

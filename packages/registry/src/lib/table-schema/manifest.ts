@@ -17,8 +17,19 @@ import type { SchemaJSON } from "./types";
  * `parseTableManifest` treats every field as untrusted and bounded.
  */
 
-/** Bump alongside a migration step in `parseTableManifest`. */
+/**
+ * The manifest spec version.
+ *
+ * Additive, optional fields do not bump it — clients ignore fields they do not
+ * know. A breaking change bumps it, and `parseTableManifest` gains a step that
+ * brings the older shape forward. The spec is published as JSON Schema at
+ * {@link TABLE_MANIFEST_SCHEMA_URL}.
+ */
 export const TABLE_MANIFEST_VERSION = 1;
+
+/** Where the JSON Schema for {@link TABLE_MANIFEST_VERSION} is published. */
+export const TABLE_MANIFEST_SCHEMA_URL =
+  "https://data-table.openstatus.dev/schema/table-manifest.v1.json";
 
 /**
  * What the endpoint can compute.
@@ -87,6 +98,31 @@ export type TableManifestDefaults = {
   columnVisibility?: Record<string, boolean>;
 };
 
+/**
+ * What the data endpoint needs from the caller, by scheme. Never a secret.
+ *
+ * A table pointed at an endpoint that wants a token used to fail with a
+ * generic fetch error and no hint of why. Declaring the scheme lets the client
+ * say "this table needs a bearer token" instead. Absent means `none`.
+ */
+export type TableManifestAuth =
+  | { type: "none" }
+  | { type: "bearer" }
+  | { type: "apiKey"; header: string };
+
+/** An HTTP header field name: an RFC 9110 token. */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+/** True for a string that can be sent as an HTTP header name. */
+export function isValidHeaderName(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= MANIFEST_LIMITS.maxHeaderNameLength &&
+    HEADER_NAME.test(value)
+  );
+}
+
 export type TableManifest = {
   version: number;
   schema: SchemaJSON;
@@ -109,6 +145,8 @@ export type TableManifest = {
   chart?: TableChartConfig;
   actions?: ActionDescriptor[];
   defaults?: TableManifestDefaults;
+  /** What the data endpoint needs. Absent means no credentials. */
+  auth?: TableManifestAuth;
 };
 
 /**
@@ -126,6 +164,7 @@ export function createTableManifest(config: {
   chart?: TableChartConfig;
   actions?: ActionDescriptor[];
   defaults?: TableManifestDefaults;
+  auth?: TableManifestAuth;
 }): TableManifest {
   const schema =
     "toJSON" in config.schema ? config.schema.toJSON() : config.schema;
@@ -147,7 +186,18 @@ export function createTableManifest(config: {
     ...(config.chart ? { chart: config.chart } : {}),
     ...(config.actions?.length ? { actions: config.actions } : {}),
     ...(config.defaults ? { defaults: config.defaults } : {}),
+    ...(config.auth ? { auth: checkAuth(config.auth) } : {}),
   };
+}
+
+/** Server-side check: a header no client can send is a bug in the server. */
+function checkAuth(auth: TableManifestAuth): TableManifestAuth {
+  if (auth.type === "apiKey" && !isValidHeaderName(auth.header)) {
+    throw new TableManifestError(
+      `auth.header ${JSON.stringify(auth.header)} is not a valid HTTP header name`,
+    );
+  }
+  return auth;
 }
 
 // ── Bounds ──────────────────────────────────────────────────────────────────
@@ -164,6 +214,7 @@ export const MANIFEST_LIMITS = {
   maxKeyLength: 200,
   maxLabelLength: 500,
   maxActions: 50,
+  maxHeaderNameLength: 100,
 } as const;
 
 /**
@@ -192,6 +243,43 @@ export class TableManifestError extends Error {
     super(message, options);
     this.name = "TableManifestError";
   }
+}
+
+/**
+ * The manifest endpoint answered 401 or 403: it needs credentials the request
+ * did not carry. Distinct from {@link TableManifestError}'s other failures so a
+ * client can say "this table needs credentials" rather than "failed to load".
+ */
+export class TableManifestAuthError extends TableManifestError {
+  readonly status: number;
+  readonly url: string;
+  /** The first scheme in `WWW-Authenticate` (`"Bearer"`), when one was sent. */
+  readonly scheme?: string;
+
+  constructor(args: { status: number; url: string; scheme?: string }) {
+    super(
+      `The table manifest at ${args.url} needs credentials (${args.status}${args.scheme ? `, ${args.scheme}` : ""})`,
+    );
+    this.name = "TableManifestAuthError";
+    this.status = args.status;
+    this.url = args.url;
+    if (args.scheme) this.scheme = args.scheme;
+  }
+}
+
+/**
+ * The first auth scheme named by a `WWW-Authenticate` header, or `undefined`.
+ *
+ * Only the scheme token is read (`Bearer realm="x"` → `"Bearer"`): it is shown
+ * to a developer, and the parameters are server-controlled text with no use
+ * here.
+ */
+export function parseWwwAuthenticateScheme(
+  header: string | null | undefined,
+): string | undefined {
+  if (!header) return undefined;
+  const scheme = header.trim().split(/[\s,]/, 1)[0] ?? "";
+  return isValidHeaderName(scheme) && scheme.length <= 50 ? scheme : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -253,6 +341,29 @@ function parseDefaults(
   }
 
   return Object.keys(defaults).length > 0 ? defaults : undefined;
+}
+
+function parseAuth(
+  value: unknown,
+  warn: (message: string) => void,
+): TableManifestAuth | undefined {
+  if (value === undefined) return undefined;
+  if (isRecord(value)) {
+    if (value.type === "none" || value.type === "bearer") {
+      return { type: value.type };
+    }
+    if (value.type === "apiKey") {
+      if (isValidHeaderName(value.header)) {
+        return { type: "apiKey", header: value.header };
+      }
+      warn("Dropped the auth config: `header` is not a valid HTTP header name");
+      return undefined;
+    }
+  }
+  // An unknown scheme may be one a newer spec added. It only changes what an
+  // auth failure says, so dropping it is safe.
+  warn("Dropped the auth config: unknown or malformed `type`");
+  return undefined;
 }
 
 function parseChart(
@@ -320,6 +431,15 @@ export function parseTableManifest(
 
   if (!isRecord(value)) {
     throw new TableManifestError("Manifest is not an object");
+  }
+
+  // Absent is read as 1: manifests written by hand before the field mattered.
+  // Any other version is a breaking change this build cannot read, and a
+  // guess at it would render the wrong table rather than none.
+  if (value.version !== undefined && value.version !== TABLE_MANIFEST_VERSION) {
+    throw new TableManifestError(
+      `Unknown manifest version ${JSON.stringify(value.version)}. This build understands version ${TABLE_MANIFEST_VERSION}.`,
+    );
   }
 
   // `migrateSchemaJSON` already normalizes every descriptor field and brings
@@ -425,6 +545,10 @@ export function parseTableManifest(
       const defaults = parseDefaults(value.defaults, keys);
       return defaults ? { defaults } : {};
     })(),
+    ...(() => {
+      const auth = parseAuth(value.auth, warn);
+      return auth ? { auth } : {};
+    })(),
   };
 }
 
@@ -528,6 +652,16 @@ export async function fetchTableManifest(
     credentials: options?.credentials,
     signal: options?.signal,
   });
+
+  if (response.status === 401 || response.status === 403) {
+    throw new TableManifestAuthError({
+      status: response.status,
+      url,
+      scheme: parseWwwAuthenticateScheme(
+        response.headers.get("www-authenticate"),
+      ),
+    });
+  }
 
   if (!response.ok) {
     throw new TableManifestError(

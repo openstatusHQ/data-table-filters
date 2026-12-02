@@ -90,15 +90,19 @@ export {
 export {
   DEFAULT_CAPABILITIES,
   MANIFEST_LIMITS,
+  TABLE_MANIFEST_SCHEMA_URL,
   TABLE_MANIFEST_VERSION,
+  TableManifestAuthError,
   TableManifestError,
   createRowAccessors,
   createTableManifest,
   createTableManifestHandler,
   fetchTableManifest,
   isSafeColumnKey,
+  isValidHeaderName,
   manifestETag,
   parseTableManifest,
+  parseWwwAuthenticateScheme,
   type FetchManifestOptions,
   type ManifestHandlerOptions,
   type ParseManifestOptions,
@@ -108,6 +112,7 @@ export {
   type TableCapabilities,
   type TableChartConfig,
   type TableManifest,
+  type TableManifestAuth,
   type TableManifestDefaults,
 } from "./manifest";
 export {

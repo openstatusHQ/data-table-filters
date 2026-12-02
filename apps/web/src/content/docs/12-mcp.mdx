@@ -162,6 +162,83 @@ const handler = createTableMCPHandler({
 export { handler as POST, handler as GET, handler as DELETE };
 ```
 
+## From a manifest URL
+
+When the table is already described by a [table manifest](/docs/headless#the-manifest) on an
+endpoint (yours or someone else's, written in any language), there is no
+schema to define in TypeScript. `createTableMCPHandlerFromManifest` fetches
+the manifest on the server, builds the same `query_table` tool from its
+columns, and answers each tool call by requesting rows from the data endpoint
+using the [wire contract](/docs/data-layer#request-format): the same query string the remote
+table sends (`?level=error,warn&latency=100-3000&sort=date.desc`).
+
+```ts
+// app/api/orders-mcp/route.ts
+import { createTableMCPHandlerFromManifest } from "@/lib/mcp";
+
+const handler = createTableMCPHandlerFromManifest({
+  name: "orders",
+  description: "Customer orders.",
+  manifestUrl: "https://api.example.com/orders/schema",
+  // dataUrl defaults to manifestUrl with a trailing /schema stripped
+});
+
+export { handler as POST, handler as GET, handler as DELETE };
+```
+
+This also installs the `data-table-schema` and `data-table-query` blocks, which
+provide the manifest parser and the request encoding.
+
+### Key-protected endpoints
+
+`headers` are sent upstream on the manifest and row requests, from the server
+only. Read the key from an environment variable; a function is called per
+request, so a rotated key or a refreshed token is picked up without a restart:
+
+```ts
+const handler = createTableMCPHandlerFromManifest({
+  manifestUrl: "https://api.example.com/orders/schema",
+  headers: () => ({ "x-api-key": process.env.ORDERS_API_KEY ?? "" }),
+});
+```
+
+The agent never sees the key: it is not in any tool result, error or log
+line. When the upstream endpoint answers 401 or 403, the agent gets
+"The upstream data endpoint rejected the credentials (HTTP 401)" as a tool
+error (or a JSON-RPC error when it is the manifest that was refused), and no
+upstream response body is passed through.
+
+### What the agent gets
+
+- **Filters** come from the manifest's filterable columns. A filter on a column
+  whose key is a reserved request parameter (`cursor`, `size`, `sort`, …) is
+  dropped, as in the remote table.
+- **`sort`** is offered only for columns the manifest marks sortable, `size`
+  sets the page size, and `cursor` takes the `nextCursor` of the previous
+  result.
+- **Capabilities are respected.** `format: "metadata"` is offered only when the
+  manifest declares `facets` (and is limited to `facetedColumns` when listed),
+  and `total` / `totalRowCount` appear only when the endpoint declares
+  `filterRowCount` / `totalRowCount`.
+- **Responses** may be plain JSON or SuperJSON. Timestamp columns are revived
+  from the schema, and a response that breaks the list contract becomes a tool
+  error.
+
+The parsed manifest is cached in module memory for `manifestTtlMs` (five
+minutes by default; `0` fetches it on every request). A failed fetch is not
+cached.
+
+| Option          | Type                               | Default                         | Description                                 |
+| --------------- | ---------------------------------- | ------------------------------- | ------------------------------------------- |
+| `manifestUrl`   | `string`                           | —                               | Endpoint that serves the table manifest     |
+| `dataUrl`       | `string`                           | `manifestUrl` without `/schema` | Endpoint that serves rows                   |
+| `headers`       | `HeadersInit \| () => HeadersInit` | —                               | Sent upstream only (may be async)           |
+| `description`   | `string`                           | —                               | Prepended to the generated tool description |
+| `name`          | `string`                           | `"data-table"`                  | MCP server name in `serverInfo`             |
+| `manifestTtlMs` | `number`                           | `300000`                        | How long the parsed manifest is cached      |
+| `onWarning`     | `(message: string) => void`        | —                               | Called with anything the parser dropped     |
+| `fetch`         | `typeof fetch`                     | global `fetch`                  | Swappable `fetch`                           |
+
 ## Config
 
 | Option        | Type                     | Default        | Description                              |

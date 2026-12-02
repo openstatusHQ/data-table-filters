@@ -2,7 +2,9 @@ import SuperJSON from "superjson";
 import { describe, expect, it, vi } from "vitest";
 import type { InfiniteQueryResponse } from "./create-query-options";
 import {
+  authSchemeFromHeader,
   coerceRowTimestamps,
+  DataTableAuthError,
   DataTableFetchError,
   jsonParser,
   offsetPagination,
@@ -162,6 +164,68 @@ describe("transportFetch", () => {
     expect(error).toBeInstanceOf(DataTableFetchError);
     expect(error.message).toContain("Could not parse");
     expect(error.cause).toBeDefined();
+  });
+
+  it.each([401, 403])(
+    "throws DataTableAuthError on %i, still a DataTableFetchError",
+    async (status) => {
+      const fetchMock = vi.fn(
+        async () =>
+          new Response("denied", {
+            status,
+            headers: { "www-authenticate": 'Bearer realm="logs"' },
+          }),
+      );
+
+      const error = await transportFetch("/api/logs", {
+        fetch: fetchMock as unknown as typeof fetch,
+      }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(DataTableAuthError);
+      expect(error).toBeInstanceOf(DataTableFetchError);
+      expect(error.status).toBe(status);
+      expect(error.scheme).toBe("Bearer");
+      expect(error.body).toBe("denied");
+    },
+  );
+
+  it("leaves scheme undefined when there is no WWW-Authenticate", async () => {
+    const fetchMock = vi.fn(async () => new Response("", { status: 401 }));
+
+    const error = await transportFetch("/api/logs", {
+      fetch: fetchMock as unknown as typeof fetch,
+    }).catch((e) => e);
+
+    expect(error).toBeInstanceOf(DataTableAuthError);
+    expect(error.scheme).toBeUndefined();
+  });
+
+  it("does not treat other 4xx as an auth failure", async () => {
+    const fetchMock = vi.fn(async () => new Response("", { status: 404 }));
+
+    const error = await transportFetch("/api/logs", {
+      fetch: fetchMock as unknown as typeof fetch,
+    }).catch((e) => e);
+
+    expect(error).toBeInstanceOf(DataTableFetchError);
+    expect(error).not.toBeInstanceOf(DataTableAuthError);
+  });
+});
+
+describe("authSchemeFromHeader", () => {
+  it("reads the first scheme token", () => {
+    expect(authSchemeFromHeader('Bearer realm="x", error="invalid"')).toBe(
+      "Bearer",
+    );
+    expect(authSchemeFromHeader("Basic")).toBe("Basic");
+    expect(authSchemeFromHeader("  ApiKey,Bearer")).toBe("ApiKey");
+  });
+
+  it("returns undefined for a missing or unusable header", () => {
+    expect(authSchemeFromHeader(null)).toBeUndefined();
+    expect(authSchemeFromHeader("")).toBeUndefined();
+    expect(authSchemeFromHeader('"quoted"')).toBeUndefined();
+    expect(authSchemeFromHeader("x".repeat(51))).toBeUndefined();
   });
 });
 

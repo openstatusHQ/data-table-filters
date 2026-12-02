@@ -90,6 +90,47 @@ them.
 To check a whole endpoint rather than one response, see
 [Headless Tables](/docs/headless#proving-an-endpoint-conforms).
 
+### Implementing the endpoint in another language
+
+Nothing here requires TypeScript. A Go or Python service implements two `GET`
+endpoints:
+
+1. **The manifest**, as JSON valid against the
+   [manifest JSON Schema](/schema/table-manifest.v1.json). See
+   [Manifest spec](/docs/headless#manifest-spec).
+2. **The list**, answering the [request format](#request-format) with the
+   [response shape](#api-response-shape). SuperJSON is optional: send plain JSON
+   with ISO timestamps and use `schemaJsonParser` on the client.
+
+Ignore query parameters you do not know. If the endpoint needs credentials,
+declare the scheme in the manifest's `auth` and answer `401` with a
+`WWW-Authenticate` header when they are missing, so the table can say so.
+
+A working reference in Python, standard library only, is in
+[`examples/manifest-server-python`](https://github.com/openstatusHQ/data-table-filters/tree/main/examples/manifest-server-python).
+CI runs the conformance check below against it.
+
+#### Check your endpoint
+
+The same checks run from the command line against any deployed endpoint, in
+any language. From a clone of this repository:
+
+```bash
+pnpm --filter @dtf/registry conformance https://api.example.com/logs/schema \
+  --header "Authorization: Bearer $TOKEN"
+```
+
+It fetches the manifest, validates it, then probes the data endpoint (the
+manifest URL without its trailing `/schema`, or `--data-url`) for exactly the
+capabilities the manifest declares. Plain JSON and SuperJSON responses both
+work.
+
+- `--header "Name: value"` is sent on every request and may repeat. Values are
+  never printed. A 401 or 403 is reported as needing credentials.
+- `--json` prints a machine-readable report for CI.
+- The exit code is `0` when every check passes, `1` when any fails, and `2` for
+  a usage error.
+
 ### Three-Pass Filtering
 
 A strategy to keep slider bounds stable when users adjust them. Without it, dragging a slider collapses its own min/max range.

@@ -2,6 +2,7 @@
 
 import {
   fetchTableManifest,
+  TableManifestAuthError,
   type FetchManifestOptions,
   type TableManifest,
 } from "@dtf/registry/lib/table-schema";
@@ -59,7 +60,9 @@ export type UseTableManifestOptions = FetchManifestOptions & {
   /**
    * Retries before the query gives up. Defaults to 1: a malformed manifest is
    * not transient — retrying cannot repair the endpoint's answer — but a single
-   * retry still covers a dropped connection.
+   * retry still covers a dropped connection. A 401/403
+   * (`TableManifestAuthError`) is never retried: the same request without
+   * credentials gets the same answer.
    */
   retry?: number | boolean;
 };
@@ -85,7 +88,10 @@ export function useTableManifest(
     ...(initialManifest ? { initialData: initialManifest } : {}),
     enabled,
     staleTime,
-    retry,
+    retry: (failureCount, error) => {
+      if (error instanceof TableManifestAuthError) return false;
+      return typeof retry === "number" ? failureCount < retry : retry;
+    },
     refetchOnWindowFocus: false,
   });
 }

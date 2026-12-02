@@ -10,6 +10,7 @@ import type { UseTableManifestOptions } from "@dtf/registry/hooks/use-table-mani
 import {
   applyFacets,
   createDataTableQueryOptions,
+  DataTableAuthError,
   getFacetedMinMaxValues,
   getFacetedUniqueValues,
   getMetaPage,
@@ -34,16 +35,19 @@ import {
   generateFilterSchema,
   generateSheetFields,
   getDefaultColumnVisibility,
+  TableManifestAuthError,
   type RendererOverrides,
   type SchemaJSON,
   type TableChartConfig,
   type TableManifest,
+  type TableManifestAuth,
 } from "@dtf/registry/lib/table-schema";
 import type { DataTableFeatures } from "@dtf/registry/lib/table/features";
 import {
   useInfiniteQuery,
   useQueryClient,
   type FetchPreviousPageOptions,
+  type QueryClient,
 } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import * as React from "react";
@@ -122,7 +126,11 @@ export type DataTableRemoteProps = {
   tableId?: string;
   /** Rendered while the manifest is in flight. */
   loadingSlot?: React.ReactNode;
-  /** Rendered when the manifest could not be loaded. */
+  /**
+   * Rendered when the manifest could not be loaded, or when the data endpoint
+   * answers 401/403 (`DataTableAuthError`). Left out, an auth failure renders a
+   * message naming the scheme the endpoint wants; see `describeAuthFailure`.
+   */
   errorSlot?: (error: Error) => React.ReactNode;
   className?: string;
 } & RemoteSlots;
@@ -300,6 +308,68 @@ export function toColumnFilters(
     });
 }
 
+/**
+ * A developer-facing sentence for a 401/403 from the manifest or data endpoint,
+ * or `null` for any other error.
+ *
+ * The scheme comes from the manifest's `auth` when it is known, then from the
+ * response's `WWW-Authenticate`. A generic "failed to fetch" here sent people
+ * looking for a network bug when the table simply had no token.
+ */
+export function describeAuthFailure(
+  error: unknown,
+  auth?: TableManifestAuth,
+): string | null {
+  if (
+    !(error instanceof TableManifestAuthError) &&
+    !(error instanceof DataTableAuthError)
+  ) {
+    return null;
+  }
+  const expected =
+    auth?.type === "bearer"
+      ? "a bearer token (Authorization: Bearer ...)"
+      : auth?.type === "apiKey"
+        ? `an API key in the "${auth.header}" header`
+        : error.scheme
+          ? `"${error.scheme}" credentials`
+          : "credentials";
+  return (
+    `This table needs credentials: ${error.url} answered ${error.status} and expects ${expected}. ` +
+    "Pass them with transport.headers (and manifestOptions.headers for the manifest), " +
+    "or call the endpoint through a server-side proxy that adds them."
+  );
+}
+
+/** What renders for an error when the host passed no `errorSlot`. */
+function defaultErrorSlot(
+  error: Error,
+  auth: TableManifestAuth | undefined,
+): React.ReactNode {
+  const message = describeAuthFailure(error, auth);
+  if (!message) return null;
+  return (
+    <div role="alert" className="text-muted-foreground p-4 text-sm">
+      {message}
+    </div>
+  );
+}
+
+/**
+ * The host's retry policy, minus auth failures: the same request without
+ * credentials gets the same 401, so retrying only delays the message.
+ */
+export function withoutAuthRetry(
+  queryClient: Pick<QueryClient, "getDefaultOptions">,
+) {
+  const base = queryClient.getDefaultOptions().queries?.retry ?? 3;
+  return (failureCount: number, error: Error): boolean => {
+    if (error instanceof DataTableAuthError) return false;
+    if (typeof base === "function") return base(failureCount, error);
+    return typeof base === "number" ? failureCount < base : base;
+  };
+}
+
 export function DataTableRemote({
   manifestEndpoint,
   initialManifest,
@@ -314,7 +384,13 @@ export function DataTableRemote({
   });
 
   if (query.error) {
-    return <>{errorSlot?.(query.error) ?? null}</>;
+    return (
+      <>
+        {errorSlot
+          ? errorSlot(query.error)
+          : defaultErrorSlot(query.error, initialManifest?.auth)}
+      </>
+    );
   }
   if (!query.data) {
     return <>{loadingSlot ?? null}</>;
@@ -327,6 +403,7 @@ export function DataTableRemote({
       key={schemaIdentity(query.data)}
       manifest={query.data}
       manifestEndpoint={manifestEndpoint}
+      errorSlot={errorSlot}
       {...props}
     />
   );
@@ -345,7 +422,7 @@ export function schemaIdentity(manifest: TableManifest): string {
 
 type RemoteTableProps = Omit<
   DataTableRemoteProps,
-  "initialManifest" | "manifestOptions" | "loadingSlot" | "errorSlot"
+  "initialManifest" | "manifestOptions" | "loadingSlot"
 > & { manifest: TableManifest };
 
 function RemoteTable({
@@ -470,6 +547,7 @@ type RemoteTableQueryProps = RemoteSlots & {
   >;
   tableId: string;
   className?: string;
+  errorSlot?: (error: Error) => React.ReactNode;
 };
 
 function RemoteTableQuery({
@@ -486,21 +564,27 @@ function RemoteTableQuery({
   chartSlot,
   sheetSlot,
   getRowClassName,
+  errorSlot,
   ...slots
 }: RemoteTableQueryProps) {
   const search = useFilterState<Record<string, unknown>>();
   const { capabilities } = manifest;
 
+  const queryClient = useQueryClient();
+  const retry = React.useMemo(
+    () => withoutAuthRetry(queryClient),
+    [queryClient],
+  );
   const {
     data,
+    error,
     isFetching,
     isLoading,
     fetchNextPage,
     hasNextPage,
     fetchPreviousPage,
-  } = useInfiniteQuery(queryOptions(search));
+  } = useInfiniteQuery({ ...queryOptions(search), retry });
 
-  const queryClient = useQueryClient();
   // Not the bare `refetch`: after live mode has prepended pages that restarts
   // from a "prev" cursor and wipes the list.
   const refresh = React.useCallback(
@@ -564,6 +648,17 @@ function RemoteTableQuery({
     | { id: string; desc: boolean }
     | null
     | undefined;
+
+  // Only auth failures replace the table: any other row error keeps the
+  // previous behaviour, but a missing token is not something a retry or a
+  // blank table will ever explain.
+  if (error instanceof DataTableAuthError) {
+    return (
+      <>
+        {errorSlot ? errorSlot(error) : defaultErrorSlot(error, manifest.auth)}
+      </>
+    );
+  }
 
   return (
     <DataTableInfinite<RemoteRow>

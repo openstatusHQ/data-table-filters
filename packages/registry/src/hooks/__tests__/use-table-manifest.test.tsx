@@ -2,6 +2,7 @@
 
 import {
   createTableManifest,
+  TableManifestAuthError,
   type TableManifest,
 } from "@dtf/registry/lib/table-schema";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -168,6 +169,29 @@ describe("useTableManifest", () => {
     await hook.render();
 
     expect(hook.states.at(-1)!.status).toBe("error");
+  });
+
+  it("does not retry a 401, and surfaces it as TableManifestAuthError", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response("", {
+          status: 401,
+          headers: { "www-authenticate": "Bearer" },
+        }),
+    );
+    // retry: 3 would refetch a generic failure; an auth failure must not be.
+    const hook = renderHook("/api/schema", {
+      retry: 3,
+      fetch: fetchMock as unknown as typeof fetch,
+    });
+
+    await hook.render();
+
+    const last = hook.states.at(-1)!;
+    expect(last.status).toBe("error");
+    expect(last.error).toBeInstanceOf(TableManifestAuthError);
+    expect((last.error as TableManifestAuthError).scheme).toBe("Bearer");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("reads a manifest another caller seeded into the cache", async () => {

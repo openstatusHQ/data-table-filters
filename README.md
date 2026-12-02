@@ -89,6 +89,7 @@ From `create-next-app` to a green `next build` this takes about 30 seconds on a 
 | `data-table-mcp`               | `@data-table-filters/data-table-mcp`               | MCP server endpoint for AI agents                                                                                          |
 | `data-table-actions`           | `@data-table-filters/data-table-actions`           | Row and bulk actions rendered from server metadata                                                                         |
 | `data-table-remote`            | `@data-table-filters/data-table-remote`            | Headless table that renders from an API endpoint's manifest                                                                |
+| `data-table-proxy`             | `@data-table-filters/data-table-proxy`             | Same-origin route that adds an upstream API key server-side, so it never reaches the browser                               |
 | `data-table-chart`             | `@data-table-filters/data-table-chart`             | Timeline chart over the table: stacked buckets per level, drag to zoom the time filter                                     |
 | `data-table-example-infinite`  | `@data-table-filters/data-table-example-infinite`  | Ready-to-run `/example` route: schema, mock API, infinite table with URL state                                             |
 
