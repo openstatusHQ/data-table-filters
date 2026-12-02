@@ -131,15 +131,17 @@ written to every published version are still read.
 endpoint's [wire contract](/docs/data-layer#request-format): parameter names,
 delimiters, filter encodings and the response shape.
 
-- **Patch** is a clarification only: what validates does not change.
-- **Minor** is additive and backward compatible: a new optional field, or a new
-  enum member a client may ignore.
-- **Major** is breaking: a removed or renamed field, tighter validation, a
-  changed delimiter or reserved parameter, a default whose meaning changes.
+Pick the bump from the column for the current major:
 
-While the major is `0` the spec is still settling, so a **minor** bump may be
-breaking and **patch** carries additive changes and clarifications. `1.0.0`
-will mark the point where that stops.
+| Change                                                                                                                               | `1.0.0` and later | `0.x` (now) |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ----------------- | ----------- |
+| Clarification only: nothing validates differently                                                                                    | patch             | patch       |
+| Additive: a new optional field, a new enum member a client may ignore                                                                | minor             | patch       |
+| Breaking: a removed or renamed field, tighter validation, a changed delimiter or reserved parameter, a default whose meaning changes | major             | minor       |
+
+While the major is `0` the spec is still settling, which is why an additive
+change is a patch and a breaking one a minor. `1.0.0` will mark the point
+where that stops.
 
 **Each version has its own URL, and a published file never changes.** The
 schema for version `X.Y.Z` is served at

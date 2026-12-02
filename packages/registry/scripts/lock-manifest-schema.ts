@@ -1,9 +1,10 @@
 /**
  * Lock the JSON Schema file of a NEW manifest spec version.
  *
- *   pnpm --filter @dtf/registry spec:lock <version> [--force]
+ *   pnpm --filter @dtf/registry spec:lock <version>
  *
  * Run `pnpm format` first: the lock is the sha256 of the file's exact bytes.
+ * It never changes an existing entry (see `addLockEntry`).
  * See apps/web/public/schema/README.md. The logic lives in
  * `manifest-schema-lock.ts`; this file only wires it to the disk.
  */

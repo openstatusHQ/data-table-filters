@@ -92,48 +92,48 @@ export type AddLockEntryResult =
   | { ok: false; error: string };
 
 /**
- * Add `version → hash`. An existing entry with a different hash is refused
- * unless `force` is set: a locked version is a published one, and the fix for
- * a changed published file is a new version, not a new hash.
+ * Add `version → hash`. An existing entry with a different hash is always
+ * refused: a locked version is treated as published, and the fix for a
+ * changed published file is a new version, not a new hash. There is
+ * deliberately no override flag, so that editing a schema and re-locking it
+ * can never happen in one command. For a version that has not been released
+ * yet, the lock entry is edited by hand, which shows up in review.
  */
 export function addLockEntry(
   lock: SchemaLock,
   version: string,
   hash: string,
-  options?: { force?: boolean },
 ): AddLockEntryResult {
   if (!parseSemver(version)) {
     return { ok: false, error: `Not a semver version: ${version}` };
   }
   const existing = lock[version];
   if (existing === hash) return { ok: true, lock, changed: false };
-  if (existing !== undefined && !options?.force) {
+  if (existing !== undefined) {
     return {
       ok: false,
-      error: `Version ${version} is already locked with a different hash: ${IMMUTABLE_SCHEMA_MESSAGE}. Pass --force only for a version that has not been released yet.`,
+      error: `Version ${version} is already locked with a different hash: ${IMMUTABLE_SCHEMA_MESSAGE}. If ${version} has not been released yet, update its entry in schema-lock.json by hand so the change shows up in review. If it has been released, publish a new version.`,
     };
   }
   return { ok: true, lock: { ...lock, [version]: hash }, changed: true };
 }
 
 export const LOCK_USAGE =
-  "Usage: spec:lock <version> [--force]\n\nRecords the sha256 of apps/web/public/schema/table-manifest.v<version>.json\nin the schema lock. Refuses to change an existing entry without --force.";
+  "Usage: spec:lock <version>\n\nRecords the sha256 of apps/web/public/schema/table-manifest.v<version>.json\nin the schema lock. Never changes an existing entry.";
 
 export type LockArgs =
-  | { ok: true; version: string; force: boolean }
+  | { ok: true; version: string }
   | { ok: false; error: string };
 
 export function parseLockArgs(argv: readonly string[]): LockArgs {
-  const force = argv.includes("--force");
-  const rest = argv.filter((arg) => arg !== "--force");
-  const unknown = rest.find((arg) => arg.startsWith("-"));
+  const unknown = argv.find((arg) => arg.startsWith("-"));
   if (unknown) return { ok: false, error: `Unknown option ${unknown}` };
-  if (rest.length !== 1) return { ok: false, error: LOCK_USAGE };
-  const version = rest[0]!.replace(/^v/, "");
+  if (argv.length !== 1) return { ok: false, error: LOCK_USAGE };
+  const version = argv[0]!.replace(/^v/, "");
   if (!parseSemver(version)) {
-    return { ok: false, error: `Not a semver version: ${rest[0]}` };
+    return { ok: false, error: `Not a semver version: ${argv[0]}` };
   }
-  return { ok: true, version, force };
+  return { ok: true, version };
 }
 
 export type LockIO = {
@@ -166,7 +166,6 @@ export function runLock(argv: readonly string[], io: LockIO): number {
     lockText === null ? {} : parseLock(lockText),
     args.version,
     hashSchemaBytes(bytes),
-    { force: args.force },
   );
   if (!result.ok) {
     io.stderr(result.error);

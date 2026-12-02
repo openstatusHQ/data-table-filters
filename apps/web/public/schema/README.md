@@ -6,6 +6,12 @@ of the table manifest spec, served at
 (its `$id`). The spec version covers the manifest **and** the list endpoint's
 wire contract (`packages/registry/src/lib/data-table/contract.ts`).
 
+`<version>` is plain `MAJOR.MINOR.PATCH`: no leading zeros, no pre-release or
+build suffix, and **at most 9 digits per component**. A manifest's `version`
+comes from an untrusted endpoint and its components are compared as numbers,
+so the cap keeps them exact integers; `parseSemver` rejects anything longer,
+and so does the lock script.
+
 **A published file is immutable.** Never edit one, not even a description or
 whitespace. Endpoints and validators pin these URLs. Any change to the spec is
 a new file with a new version. `manifest-versions.test.ts` enforces this with
@@ -18,18 +24,18 @@ by Prettier, so a file is formatted before it is locked.
 
 1. **Decide the bump.**
 
-   | Change                                                                | `>= 1.0.0` | `0.x` |
-   | --------------------------------------------------------------------- | ---------- | ----- |
-   | Clarification only: wording, examples, nothing validates differently  | patch      | patch |
-   | Additive: a new optional field, a new enum member a client may ignore | minor      | patch |
-   | Breaking (see below)                                                  | major      | minor |
+   | Change                                                                | `1.0.0` and later | `0.x` (now) |
+   | --------------------------------------------------------------------- | ----------------- | ----------- |
+   | Clarification only: wording, examples, nothing validates differently  | patch             | patch       |
+   | Additive: a new optional field, a new enum member a client may ignore | minor             | patch       |
+   | Breaking (see below)                                                  | major             | minor       |
 
    **Breaking** is anything a conforming endpoint or client of the old
    version could trip over: removing or renaming a field; making an optional
    field required; tightening validation (a lower limit, a narrower enum, a
    new pattern); changing a delimiter, a reserved query parameter, a filter
    encoding or the response shape; changing what a default or an absent field
-   means. Dropping support for a published version is also a major bump.
+   means. Dropping support for a published version is also breaking.
 
 2. **Copy the latest schema file** to `table-manifest.v<new>.json`. Edit
    `$id`, `title` and `properties.version.const` to the new version, then make
@@ -51,8 +57,11 @@ by Prettier, so a file is formatted before it is locked.
    pnpm --filter @dtf/registry spec:lock <new>
    ```
 
-   The script refuses to change an existing entry. `--force` is only for a
-   version that has not been released yet.
+   The script never changes an existing entry, and has no option to. If you
+   must change the schema file of a version that has **not been released
+   yet**, re-format it and edit its hash in `schema-lock.json` by hand (the
+   failing lock test prints the new hash as `Received`), so the change shows
+   up in review. For a released version, publish a new version instead.
 
 7. **Update the rest**: the Python reference server
    (`examples/manifest-server-python`, its `version` and tests), the

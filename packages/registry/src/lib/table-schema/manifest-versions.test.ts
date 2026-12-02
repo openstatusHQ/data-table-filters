@@ -213,8 +213,29 @@ describe("frozen fixtures", () => {
         });
         expect(parsed.defaults).toEqual(fixture.defaults);
         expect(parsed.auth).toEqual(fixture.auth);
+
+        // Every field the fixture declares, at any depth (column descriptions,
+        // sheets, provenance, display colors, filter presets, chart, actions),
+        // survives parsing as written. Defaults the parser fills in are extra
+        // and allowed.
+        const { version: _version, ...declared } = fixture;
+        expect(parsed).toMatchObject(declared);
       },
     );
+
+    it("together cover every auth scheme the schema defines", () => {
+      const auth = schemaByVersion.get(version)!.$defs?.auth as
+        | { oneOf?: { properties?: { type?: { const?: unknown } } }[] }
+        | undefined;
+      const schemes = (auth?.oneOf ?? []).map(
+        (variant) => variant.properties?.type?.const,
+      );
+      const covered = files.map(
+        (name) => (readFixture(version, name).auth as { type?: unknown })?.type,
+      );
+      expect(schemes.length).toBeGreaterThan(0);
+      expect(covered).toEqual(expect.arrayContaining(schemes));
+    });
   });
 });
 

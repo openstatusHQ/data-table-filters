@@ -38,10 +38,28 @@ export const LEGACY_TABLE_MANIFEST_VERSION = 1;
 
 type Semver = { major: number; minor: number; patch: number };
 
-/** Plain `MAJOR.MINOR.PATCH`: no leading zeros, no pre-release, no build. */
-const SEMVER = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+/**
+ * The most digits a version component may have. A manifest's `version` comes
+ * from an untrusted endpoint and its components are compared as numbers, so
+ * the cap keeps each one an exact integer (9 digits is far below 2^53) and the
+ * match cheap. It is part of the spec's version format, not an implementation
+ * detail: see `apps/web/public/schema/README.md`.
+ */
+export const MAX_SEMVER_COMPONENT_DIGITS = 9;
 
-/** `"1.2.3"` → `{ major: 1, minor: 2, patch: 3 }`; anything else → `null`. */
+/** Plain `MAJOR.MINOR.PATCH`: no leading zeros, no pre-release, no build. */
+const SEMVER_COMPONENT = `(0|[1-9]\\d{0,${MAX_SEMVER_COMPONENT_DIGITS - 1}})`;
+const SEMVER = new RegExp(
+  `^${SEMVER_COMPONENT}\\.${SEMVER_COMPONENT}\\.${SEMVER_COMPONENT}$`,
+);
+
+/**
+ * `"1.2.3"` → `{ major: 1, minor: 2, patch: 3 }`; anything else → `null`.
+ *
+ * Accepts plain `MAJOR.MINOR.PATCH` only: no leading zeros, no pre-release or
+ * build suffix, and at most {@link MAX_SEMVER_COMPONENT_DIGITS} (9) digits per
+ * component, so `"999999999.0.0"` parses and `"1000000000.0.0"` does not.
+ */
 export function parseSemver(value: unknown): Semver | null {
   if (typeof value !== "string") return null;
   const match = SEMVER.exec(value);

@@ -26,7 +26,8 @@ import {
  * failure here by editing the expected values alone.
  *
  * Plain literals on purpose, not snapshots: a snapshot is regenerated with one
- * flag, and the point is that this needs a deliberate edit.
+ * flag, and the point is that this needs a deliberate edit. Prose (the wording
+ * of `ENCODING_CONSTRAINTS`) is not pinned: a copy edit is not a spec change.
  */
 
 describe("wire contract (spec 0.0.x)", () => {
@@ -77,11 +78,29 @@ describe("wire contract (spec 0.0.x)", () => {
     expect(sort).toBe("timing.dns.desc");
   });
 
-  it("states the encoding constraints", () => {
-    expect(ENCODING_CONSTRAINTS).toEqual([
-      'A checkbox value may not contain ",".',
-      'Slider and timerange bounds may not be negative, because "-" also separates them.',
-    ]);
+  it("states one encoding constraint per delimiter that can collide with a value", () => {
+    // The wording is prose and may be copy-edited freely; what is pinned is
+    // that there is one constraint for the array delimiter (a checkbox value
+    // may not contain it) and one for the slider/range delimiter (a bound may
+    // not be negative), and that each names its delimiter, quoted.
+    const delimiters = [
+      ...new Set([
+        ARRAY_DELIMITER,
+        SLIDER_DELIMITER,
+        RANGE_DELIMITER,
+        SPACE_DELIMITER,
+        SORT_DELIMITER,
+      ]),
+    ];
+    const named = ENCODING_CONSTRAINTS.map((constraint) =>
+      delimiters.filter((delimiter) =>
+        constraint.includes(JSON.stringify(delimiter)),
+      ),
+    );
+    expect(named).toEqual([[ARRAY_DELIMITER], [SLIDER_DELIMITER]]);
+    // One constraint covers both slider and timerange bounds because they
+    // share a delimiter.
+    expect(RANGE_DELIMITER).toBe(SLIDER_DELIMITER);
   });
 
   it("accepts the documented response shape", () => {

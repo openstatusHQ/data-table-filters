@@ -11,6 +11,7 @@ import {
   isValidHeaderName,
   MANIFEST_LIMITS,
   manifestETag,
+  MAX_SEMVER_COMPONENT_DIGITS,
   parseSemver,
   parseTableManifest,
   parseWwwAuthenticateScheme,
@@ -814,6 +815,33 @@ describe("isSupportedManifestVersion", () => {
     });
     expect(parseSemver("1.2")).toBeNull();
     expect(parseSemver(123)).toBeNull();
+  });
+
+  it("caps each component at MAX_SEMVER_COMPONENT_DIGITS (9) digits", () => {
+    expect(MAX_SEMVER_COMPONENT_DIGITS).toBe(9);
+    const nine = "9".repeat(9);
+    const ten = `1${"0".repeat(9)}`;
+    expect(parseSemver(`${nine}.${nine}.${nine}`)).toEqual({
+      major: 999_999_999,
+      minor: 999_999_999,
+      patch: 999_999_999,
+    });
+    expect(parseSemver(`${ten}.0.0`)).toBeNull();
+    expect(parseSemver(`0.${ten}.0`)).toBeNull();
+    expect(parseSemver(`0.0.${ten}`)).toBeNull();
+    expect(isSupportedManifestVersion(`0.0.${nine}`, "0.0.1")).toBe(true);
+    expect(isSupportedManifestVersion(`0.0.${ten}`, "0.0.1")).toBe(false);
+  });
+
+  it.each([
+    "01.0.0",
+    "0.01.0",
+    "0.0.01",
+    "0.0.1-rc.1",
+    "0.0.1+build",
+    " 0.0.1",
+  ])("rejects %j", (value) => {
+    expect(parseSemver(value)).toBeNull();
   });
 });
 

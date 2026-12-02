@@ -7,6 +7,7 @@
         "key": "uuid",
         "optional": false,
         "label": "Request ID",
+        "description": "Unique identifier of the request",
         "display": {
           "type": "text"
         },
@@ -16,9 +17,15 @@
         "resizable": false,
         "sortable": false,
         "filter": null,
-        "sheet": null,
+        "sheet": {
+          "label": "Request ID",
+          "className": "font-mono",
+          "skeletonClassName": "w-52"
+        },
         "provenance": {
-          "source": "manual"
+          "source": "preset",
+          "preset": "traceId",
+          "args": []
         },
         "kind": "string"
       },
@@ -26,8 +33,14 @@
         "key": "level",
         "optional": false,
         "label": "Level",
+        "description": "Log severity: error > warn > info",
         "display": {
-          "type": "level-indicator"
+          "type": "level-indicator",
+          "colorMap": {
+            "error": "#ef4444",
+            "warn": "#f59e0b",
+            "info": "#3b82f6"
+          }
         },
         "hidden": false,
         "enableHiding": true,
@@ -55,7 +68,9 @@
         },
         "sheet": null,
         "provenance": {
-          "source": "manual"
+          "source": "preset",
+          "preset": "logLevel",
+          "args": [["error", "warn", "info"]]
         },
         "kind": "enum",
         "enumValues": ["error", "warn", "info"]
@@ -70,19 +85,36 @@
         "hidden": false,
         "enableHiding": true,
         "hideHeader": false,
-        "resizable": false,
+        "resizable": true,
         "sortable": true,
         "filter": {
           "type": "timerange",
           "defaultOpen": false,
-          "commandDisabled": true
+          "commandDisabled": true,
+          "presets": [
+            {
+              "label": "Last hour",
+              "shortcut": "h",
+              "from": "2026-01-01T00:00:00.000Z",
+              "to": "2026-01-01T01:00:00.000Z"
+            },
+            {
+              "label": "Today",
+              "shortcut": "d",
+              "from": "2026-01-01T00:00:00.000Z",
+              "to": "2026-01-02T00:00:00.000Z"
+            }
+          ]
         },
-        "sheet": null,
+        "sheet": {
+          "label": "Date"
+        },
         "provenance": {
           "source": "manual"
         },
         "kind": "timestamp",
-        "size": 200
+        "size": 200,
+        "minSize": 160
       },
       {
         "key": "method",
@@ -187,7 +219,8 @@
           "type": "bar",
           "min": 0,
           "max": 5000,
-          "unit": "ms"
+          "unit": "ms",
+          "color": "#3b82f6"
         },
         "hidden": false,
         "enableHiding": true,
@@ -202,7 +235,10 @@
           "max": 5000,
           "unit": "ms"
         },
-        "sheet": null,
+        "sheet": {
+          "className": "font-mono",
+          "skeletonClassName": "w-16"
+        },
         "provenance": {
           "source": "manual"
         },
@@ -295,7 +331,8 @@
           },
           "sheet": null,
           "provenance": {
-            "source": "manual"
+            "source": "inferred",
+            "rule": "array-item:enum"
           },
           "kind": "enum",
           "enumValues": ["ams", "iad", "gru"]

@@ -77,19 +77,14 @@ describe("addLockEntry", () => {
     });
   });
 
-  it("refuses to overwrite an existing entry", () => {
+  it("refuses to overwrite an existing entry, and says what to do instead", () => {
     const result = addLockEntry({ "0.0.1": HASH_A }, "0.0.1", HASH_B);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error).toContain("publish a new version instead");
-      expect(result.error).toContain("--force");
+      expect(result.error).toContain("publish a new version");
+      expect(result.error).toContain("by hand");
+      expect(result.error).not.toContain("--force");
     }
-  });
-
-  it("overwrites with force", () => {
-    expect(
-      addLockEntry({ "0.0.1": HASH_A }, "0.0.1", HASH_B, { force: true }),
-    ).toEqual({ ok: true, changed: true, lock: { "0.0.1": HASH_B } });
   });
 
   it("refuses a non-semver version", () => {
@@ -117,20 +112,22 @@ describe("lock file text", () => {
 
 describe("parseLockArgs", () => {
   it.each([
-    [["0.0.2"], { ok: true, version: "0.0.2", force: false }],
-    [["v0.0.2"], { ok: true, version: "0.0.2", force: false }],
-    [["0.0.2", "--force"], { ok: true, version: "0.0.2", force: true }],
-    [["--force", "0.0.2"], { ok: true, version: "0.0.2", force: true }],
+    [["0.0.2"], { ok: true, version: "0.0.2" }],
+    [["v0.0.2"], { ok: true, version: "0.0.2" }],
   ])("parses %j", (argv, expected) => {
     expect(parseLockArgs(argv)).toEqual(expected);
   });
 
-  it.each([[[]], [["0.0.1", "0.0.2"]], [["0.0"]], [["0.0.2", "--yes"]]])(
-    "refuses %j",
-    (argv) => {
-      expect(parseLockArgs(argv).ok).toBe(false);
-    },
-  );
+  it.each([
+    [[]],
+    [["0.0.1", "0.0.2"]],
+    [["0.0"]],
+    [["0.0.2", "--yes"]],
+    // There is no override: a changed entry is edited by hand.
+    [["0.0.2", "--force"]],
+  ])("refuses %j", (argv) => {
+    expect(parseLockArgs(argv).ok).toBe(false);
+  });
 });
 
 describe("runLock", () => {
@@ -162,18 +159,19 @@ describe("runLock", () => {
     });
   });
 
-  it("refuses a changed published file without --force, and leaves the lock", () => {
+  it("refuses a changed published file, and leaves the lock", () => {
     const lock = serializeLock({ "0.0.1": HASH_A });
     const { io, err, state } = memory(
       { "table-manifest.v0.0.1.json": "{}\n" },
       lock,
     );
     expect(runLock(["0.0.1"], io)).toBe(1);
-    expect(err.join("\n")).toContain("publish a new version instead");
+    expect(err.join("\n")).toContain("publish a new version");
     expect(state.lock).toBe(lock);
 
-    expect(runLock(["0.0.1", "--force"], io)).toBe(0);
-    expect(parseLock(state.lock!)["0.0.1"]).toBe(hashSchemaBytes("{}\n"));
+    expect(runLock(["0.0.1", "--force"], io)).toBe(2);
+    expect(err.join("\n")).toContain("Unknown option --force");
+    expect(state.lock).toBe(lock);
   });
 
   it("fails when the schema file does not exist", () => {
