@@ -152,6 +152,23 @@ describe("defaultDataUrl", () => {
     expect(defaultDataUrl(`${MANIFEST_URL}/`)).toBe(DATA_URL);
     expect(defaultDataUrl(DATA_URL)).toBe(DATA_URL);
   });
+
+  it("strips /schema from the path when there is a query or fragment", () => {
+    expect(defaultDataUrl(`${MANIFEST_URL}?tenant=1`)).toBe(
+      `${DATA_URL}?tenant=1`,
+    );
+    expect(defaultDataUrl(`${MANIFEST_URL}/?tenant=1&x=2#top`)).toBe(
+      `${DATA_URL}?tenant=1&x=2`,
+    );
+    expect(defaultDataUrl(`${MANIFEST_URL}#top`)).toBe(DATA_URL);
+  });
+
+  it("handles a relative manifest URL", () => {
+    expect(defaultDataUrl("/api/orders/schema?tenant=1")).toBe(
+      "/api/orders?tenant=1",
+    );
+    expect(defaultDataUrl("/schema")).toBe("/");
+  });
 });
 
 describe("createTableMCPHandlerFromManifest", () => {
@@ -241,7 +258,9 @@ describe("createTableMCPHandlerFromManifest", () => {
       expect(props.id).toBeUndefined();
       expect(props.size.type).toBe("integer");
       expect(props.sort.properties.id.enum).toEqual(["latency", "date"]);
-      expect(props.cursor.type).toBe("string");
+      expect(
+        props.cursor.anyOf.map((s: { type: string }) => s.type).sort(),
+      ).toEqual(["number", "string"]);
     });
 
     it("prepends the configured description", async () => {
@@ -316,8 +335,72 @@ describe("createTableMCPHandlerFromManifest", () => {
       const { body } = await query(handler, {
         filters: { sort: { id: "host", desc: false } },
       });
-      expect(JSON.stringify(body)).toMatch(/error|invalid/i);
+      expect(body.error ?? body.result.isError).toBeTruthy();
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends a dotted sort key with the direction after the final dot", async () => {
+      const schema = createTableSchema({
+        id: col.string().label("ID").notFilterable(),
+        "timing.dns": col.number().label("DNS").sortable(),
+      });
+      const { handler, fetchMock } = setup({
+        manifest: createTableManifest({ schema, primaryKey: "id" }),
+      });
+      for (const desc of [true, false]) {
+        const { body } = await query(handler, {
+          filters: { sort: { id: "timing.dns", desc } },
+        });
+        expect(body.result.isError).toBeUndefined();
+      }
+      expect(dataCall(fetchMock, 0).searchParams.get("sort")).toBe(
+        "timing.dns.desc",
+      );
+      expect(dataCall(fetchMock, 1).searchParams.get("sort")).toBe(
+        "timing.dns.asc",
+      );
+    });
+
+    it("accepts a numeric cursor and round-trips a numeric nextCursor", async () => {
+      const { handler, fetchMock } = setup();
+      const first = await query(handler, {});
+      const { nextCursor } = JSON.parse(first.body.result.content[0].text);
+      expect(nextCursor).toBe(42);
+
+      const second = await query(handler, { filters: { cursor: nextCursor } });
+      expect(second.body.result.isError).toBeUndefined();
+      expect(dataCall(fetchMock, 1).searchParams.get("cursor")).toBe("42");
+    });
+
+    it("applies the manifest's default sort and size when the call omits them", async () => {
+      const manifest = createTableManifest({
+        schema: tableSchema,
+        primaryKey: "id",
+        capabilities: FULL,
+        defaults: { sort: { id: "date", desc: true }, size: 25 },
+      });
+      const { handler, fetchMock } = setup({ manifest });
+
+      await query(handler, {});
+      expect(Object.fromEntries(dataCall(fetchMock, 0).searchParams)).toEqual({
+        sort: "date.desc",
+        size: "25",
+      });
+
+      await query(handler, {
+        filters: { sort: { id: "latency", desc: false }, size: 5 },
+      });
+      expect(Object.fromEntries(dataCall(fetchMock, 1).searchParams)).toEqual({
+        sort: "latency.asc",
+        size: "5",
+      });
+
+      await query(handler, { filters: { host: "x" } });
+      expect(Object.fromEntries(dataCall(fetchMock, 2).searchParams)).toEqual({
+        host: "x",
+        sort: "date.desc",
+        size: "25",
+      });
     });
   });
 
@@ -448,7 +531,8 @@ describe("createTableMCPHandlerFromManifest", () => {
       expect(tool.description).not.toContain("metadata");
 
       const { body } = await query(handler, { format: "metadata" });
-      expect(JSON.stringify(body)).toMatch(/invalid|error/i);
+      expect(body.error ?? body.result.isError).toBeTruthy();
+      expect(body.result?.content?.[0]?.text).not.toContain('"rows"');
     });
 
     it("leaves out counts the endpoint did not claim", async () => {
@@ -479,6 +563,118 @@ describe("createTableMCPHandlerFromManifest", () => {
       expect(
         tool.inputSchema.properties.filters.properties.sort,
       ).toBeUndefined();
+    });
+  });
+
+  describe("manifest failures", () => {
+    const HEADER_VALUE = `Bearer ${SECRET}`;
+    // A secret in the URL too, as some APIs take a key in the query.
+    const SECRET_URL = `https://api.example.com/orders/schema?key=${SECRET}-url`;
+
+    async function manifestError(respond: () => Promise<Response>) {
+      const handler = createTableMCPHandlerFromManifest({
+        manifestUrl: SECRET_URL,
+        headers: { authorization: HEADER_VALUE },
+        fetch: vi.fn(respond) as unknown as typeof fetch,
+      });
+      const { status, text, body } = await call(handler, "tools/list");
+      expect(status).toBe(502);
+      return { text, message: body.error.message as string };
+    }
+
+    it.each([
+      [
+        "a network failure",
+        async () => {
+          throw new TypeError(`fetch ${SECRET_URL} failed`);
+        },
+        "Could not reach the upstream manifest endpoint.",
+      ],
+      [
+        "a non-2xx answer",
+        async () =>
+          new Response(`no ${SECRET_URL}`, { status: 500, statusText: "x" }),
+        "The upstream manifest endpoint answered HTTP 500.",
+      ],
+      [
+        "a non-JSON 200",
+        async () => new Response(`<html>${SECRET_URL}</html>`),
+        "The upstream manifest is not usable: the endpoint did not answer with a valid table manifest.",
+      ],
+      [
+        "an invalid manifest",
+        async () =>
+          new Response(JSON.stringify({ schema: SECRET_URL, version: 1 })),
+        "The upstream manifest is not usable: the endpoint did not answer with a valid table manifest.",
+      ],
+    ])(
+      "names neither the URL nor a header value on %s",
+      async (_name, respond, expected) => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+          const { text, message } = await manifestError(respond);
+          expect(message).toBe(expected);
+          for (const leak of [SECRET, SECRET_URL, "api.example.com"]) {
+            expect(text).not.toContain(leak);
+          }
+          for (const spy of [warn, error]) {
+            for (const args of spy.mock.calls) {
+              expect(JSON.stringify(args)).not.toContain(SECRET);
+            }
+          }
+        } finally {
+          warn.mockRestore();
+          error.mockRestore();
+        }
+      },
+    );
+  });
+
+  describe("authorize", () => {
+    it("answers 401 JSON without touching upstream when it returns false", async () => {
+      const authorize = vi.fn(() => false);
+      const { handler, fetchMock } = setup(undefined, { authorize });
+      const response = await handler(rpc("tools/list"));
+      expect(response.status).toBe(401);
+      expect(response.headers.get("content-type")).toBe("application/json");
+      expect(await response.json()).toEqual({ error: "Unauthorized" });
+      expect(authorize).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("runs before the method check", async () => {
+      const { handler } = setup(undefined, { authorize: () => false });
+      const response = await handler(
+        new Request("http://localhost/api/mcp", { method: "GET" }),
+      );
+      expect(response.status).toBe(401);
+    });
+
+    it("returns a Response from the hook as-is", async () => {
+      const forbidden = new Response("no", { status: 403 });
+      const { handler, fetchMock } = setup(undefined, {
+        authorize: async () => forbidden,
+      });
+      expect(await handler(rpc("tools/list"))).toBe(forbidden);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("proceeds on true, sync or async, and receives the request", async () => {
+      for (const authorize of [
+        (request: Request) => request.headers.has("content-type"),
+        async () => true,
+      ]) {
+        const { handler } = setup(undefined, { authorize });
+        expect(await listTools(handler)).toHaveLength(1);
+      }
+    });
+
+    it("treats a non-true value as unauthorized", async () => {
+      const { handler } = setup(undefined, {
+        authorize: (() => "yes") as unknown as () => boolean,
+      });
+      expect((await handler(rpc("tools/list"))).status).toBe(401);
     });
   });
 

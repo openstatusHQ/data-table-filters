@@ -252,15 +252,16 @@ export { GET } from "../route";
 
 Then `<DataTableRemote manifestEndpoint="/api/orders/schema" />`.
 
-| Option             | Purpose                                                                                       |
-| ------------------ | --------------------------------------------------------------------------------------------- |
-| `upstream`         | Fixed data URL (absolute http(s), no query). Only the incoming query string is forwarded      |
-| `manifestUpstream` | Manifest URL, when it is not `${upstream}/schema`                                             |
-| `headers`          | `HeadersInit` or `(request) => HeadersInit \| Promise<HeadersInit>`, evaluated per request    |
-| `forwardHeaders`   | Browser headers to forward. By default only `accept` and `if-none-match`: no cookies, no auth |
-| `authorize`        | `(request) => boolean \| Response`. `false` → 401, a `Response` is returned as-is             |
+| Option             | Purpose                                                                                                           |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `upstream`         | Fixed data URL (absolute http(s), no query). Only the incoming query string is forwarded                          |
+| `manifestUpstream` | Manifest URL, when it is not `${upstream}/schema`                                                                 |
+| `headers`          | `HeadersInit` or `(request) => HeadersInit \| Promise<HeadersInit>`, evaluated per request                        |
+| `forwardHeaders`   | Browser headers to forward. By default only `accept` and `if-none-match`: no cookies, no auth                     |
+| `authorize`        | `(request) => boolean \| Response \| Promise<boolean \| Response>`. `false` → 401, a `Response` is returned as-is |
+| `timeoutMs`        | Deadline for the upstream request, default `30000`; `0` disables it. Expiry → 504                                 |
 
-`GET` serves the manifest when the path ends in `/schema` and the rows otherwise; `data` and `manifest` are the same handlers without the routing. GET only (405 otherwise); upstream `set-cookie`, hop-by-hop and CORS headers are stripped; upstream 401/403 pass through; a network failure is a 502 that names neither the URL nor any header. **Without `authorize`, anyone who can reach the route reads the upstream data with your key.**
+`GET` serves the manifest when the path ends in `/schema` and the rows otherwise; `data` and `manifest` are the same handlers without the routing. GET only (405 otherwise); upstream `set-cookie`, hop-by-hop and CORS headers are stripped; upstream 401/403 pass through; a network failure, or an upstream redirect (never followed), is a 502 that names neither the URL nor any header; an upstream that has not finished within `timeoutMs` (30 s by default) is aborted and answered with a 504. With `authorize`, a non-empty `forwardHeaders` or a function `headers`, the response may be per-user, so `cache-control` is replaced with `private, no-store`; otherwise the upstream value passes through. **Without `authorize`, anyone who can reach the route reads the upstream data with your key.**
 
 ---
 

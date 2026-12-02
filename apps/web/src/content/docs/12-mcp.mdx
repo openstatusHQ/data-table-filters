@@ -15,7 +15,7 @@ faq:
   - question: "How does schema auto-conversion work?"
     answer: "Your existing BYOS field definitions (field.string(), field.number(), field.array(field.stringLiteral(...)), etc.) are automatically converted to Zod schemas, which the MCP SDK then converts to JSON Schema for the tools/list response. Agents see typed filter parameters without any manual schema duplication."
   - question: "How do I paginate results?"
-    answer: "Pagination is cursor-based, using the same fields as your table's UI. Pass cursor (Unix ms timestamp), size (rows per page, default 40), and direction ('next' or 'prev') inside the filters object. To get the next page, use the date of the last row as the cursor. Call with format 'stats' first to get the total count without fetching rows."
+    answer: "Pagination is cursor-based, using the same fields as your table's UI. Pass cursor (Unix ms timestamp), size (rows per page, default 40), and direction ('next' or 'prev') inside the filters object. To get the next page, use the date of the last row as the cursor. Call with format 'metadata' first to get the total count without fetching rows."
   - question: "What are common use cases?"
     answer: "Conversational data exploration (ask Claude Desktop or Cursor questions in natural language), monitoring and alerting (agents poll stats for anomalies), post-deploy validation (CI/CD agents check for error spikes), cross-table orchestration (agents query multiple endpoints to answer cross-cutting questions), internal tooling for non-developers (chat-based access to production data), and agent-to-agent pipelines (one agent's output feeds another's input)."
 ---
@@ -181,13 +181,35 @@ const handler = createTableMCPHandlerFromManifest({
   description: "Customer orders.",
   manifestUrl: "https://api.example.com/orders/schema",
   // dataUrl defaults to manifestUrl with a trailing /schema stripped
+  // from its path (a query string is kept)
+  authorize: async () => !!(await getSession()),
 });
 
 export { handler as POST, handler as GET, handler as DELETE };
 ```
 
+> **Without `authorize`, the route is open.** Anyone who can reach it can
+> read the upstream table with the server's credentials. Pass `authorize` (or
+> guard the route some other way) unless that data is public.
+
 This also installs the `data-table-schema` and `data-table-query` blocks, which
 provide the manifest parser and the request encoding.
+
+### Guarding the route
+
+`authorize` runs before anything else on every request, before the manifest
+is fetched or any upstream request is made. Return `true` to proceed, `false`
+for a `401` JSON response, or a `Response` to return it as-is (a `403`, a
+redirect). It may be async, so a session lookup works:
+
+```ts
+const handler = createTableMCPHandlerFromManifest({
+  manifestUrl: "https://api.example.com/orders/schema",
+  headers: () => ({ "x-api-key": process.env.ORDERS_API_KEY ?? "" }),
+  // Your own session check; return a Response for anything but a 401.
+  authorize: async () => !!(await getSession()),
+});
+```
 
 ### Key-protected endpoints
 
@@ -203,10 +225,11 @@ const handler = createTableMCPHandlerFromManifest({
 ```
 
 The agent never sees the key: it is not in any tool result, error or log
-line. When the upstream endpoint answers 401 or 403, the agent gets
-"The upstream data endpoint rejected the credentials (HTTP 401)" as a tool
-error (or a JSON-RPC error when it is the manifest that was refused), and no
-upstream response body is passed through.
+line. When the upstream endpoint answers 401 or 403, the agent gets a message
+that begins "The upstream data endpoint rejected the credentials (HTTP 401)."
+as a tool error (or a JSON-RPC error when it is the manifest that was
+refused). Every error message is a fixed string: no upstream response body,
+manifest URL or header value is passed through.
 
 ### What the agent gets
 
@@ -215,7 +238,9 @@ upstream response body is passed through.
   dropped, as in the remote table.
 - **`sort`** is offered only for columns the manifest marks sortable, `size`
   sets the page size, and `cursor` takes the `nextCursor` of the previous
-  result.
+  result (a string or a number). When a call leaves out `sort` or `size`, the
+  manifest's `defaults.sort` / `defaults.size` are sent, as the remote table
+  does on first load.
 - **Capabilities are respected.** `format: "metadata"` is offered only when the
   manifest declares `facets` (and is limited to `facetedColumns` when listed),
   and `total` / `totalRowCount` appear only when the endpoint declares
@@ -228,16 +253,17 @@ The parsed manifest is cached in module memory for `manifestTtlMs` (five
 minutes by default; `0` fetches it on every request). A failed fetch is not
 cached.
 
-| Option          | Type                               | Default                         | Description                                 |
-| --------------- | ---------------------------------- | ------------------------------- | ------------------------------------------- |
-| `manifestUrl`   | `string`                           | —                               | Endpoint that serves the table manifest     |
-| `dataUrl`       | `string`                           | `manifestUrl` without `/schema` | Endpoint that serves rows                   |
-| `headers`       | `HeadersInit \| () => HeadersInit` | —                               | Sent upstream only (may be async)           |
-| `description`   | `string`                           | —                               | Prepended to the generated tool description |
-| `name`          | `string`                           | `"data-table"`                  | MCP server name in `serverInfo`             |
-| `manifestTtlMs` | `number`                           | `300000`                        | How long the parsed manifest is cached      |
-| `onWarning`     | `(message: string) => void`        | —                               | Called with anything the parser dropped     |
-| `fetch`         | `typeof fetch`                     | global `fetch`                  | Swappable `fetch`                           |
+| Option          | Type                                                               | Default                         | Description                                                                                 |
+| --------------- | ------------------------------------------------------------------ | ------------------------------- | ------------------------------------------------------------------------------------------- |
+| `manifestUrl`   | `string`                                                           | —                               | Endpoint that serves the table manifest                                                     |
+| `dataUrl`       | `string`                                                           | `manifestUrl` without `/schema` | Endpoint that serves rows                                                                   |
+| `headers`       | `HeadersInit \| (() => HeadersInit \| Promise<HeadersInit>)`       | —                               | Sent upstream only (may be async)                                                           |
+| `authorize`     | `(request) => boolean \| Response \| Promise<boolean \| Response>` | —                               | Runs first; `false` → 401, a `Response` is returned as-is. **Without it the route is open** |
+| `description`   | `string`                                                           | —                               | Prepended to the generated tool description                                                 |
+| `name`          | `string`                                                           | `"data-table"`                  | MCP server name in `serverInfo`                                                             |
+| `manifestTtlMs` | `number`                                                           | `300000`                        | How long the parsed manifest is cached                                                      |
+| `onWarning`     | `(message: string) => void`                                        | —                               | Called with anything the parser dropped                                                     |
+| `fetch`         | `typeof fetch`                                                     | global `fetch`                  | Swappable `fetch`                                                                           |
 
 ## Config
 
@@ -252,10 +278,10 @@ cached.
 
 The handler registers a single MCP tool with these parameters:
 
-| Parameter | Type                | Default  | Description                     |
-| --------- | ------------------- | -------- | ------------------------------- |
-| `filters` | object (optional)   | `{}`     | Auto-generated from your schema |
-| `format`  | `"json" \| "stats"` | `"json"` | Output format                   |
+| Parameter | Type                   | Default  | Description                     |
+| --------- | ---------------------- | -------- | ------------------------------- |
+| `filters` | object (optional)      | `{}`     | Auto-generated from your schema |
+| `format`  | `"json" \| "metadata"` | `"json"` | Output format                   |
 
 ### Pagination & Sorting
 
@@ -276,7 +302,7 @@ Pagination and sorting are part of the `filters` object, derived from your `filt
 { "rows": [...], "total": 1234 }
 ```
 
-**`stats`** — returns total count and facet metadata (no rows):
+**`metadata`** — returns total count and facet metadata (no rows):
 
 ```json
 {
@@ -343,7 +369,7 @@ curl -X POST http://localhost:3000/infinite/api/mcp \
 curl -X POST http://localhost:3000/infinite/api/mcp \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"query_table","arguments":{"filters":{"level":["error"],"size":5},"format":"stats"}}}'
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"query_table","arguments":{"filters":{"level":["error"],"size":5},"format":"metadata"}}}'
 ```
 
 ## Use Cases
@@ -356,7 +382,7 @@ Connect your MCP endpoint to Claude Desktop or Cursor. Ask questions in natural 
 
 ### Monitoring and alerting
 
-An autonomous agent polls `format: "stats"` on a schedule, watching facet distributions for anomalies. When the error rate spikes or latency percentiles drift, it triggers alerts via Slack, PagerDuty, or email — no dashboard required.
+An autonomous agent polls `format: "metadata"` on a schedule, watching facet distributions for anomalies. When the error rate spikes or latency percentiles drift, it triggers alerts via Slack, PagerDuty, or email — no dashboard required.
 
 ### Post-deploy validation
 
@@ -381,7 +407,7 @@ One agent's output feeds another's input. A triage agent identifies error patter
 3. On each request, a fresh `McpServer` + `WebStandardStreamableHTTPServerTransport` is created (stateless)
 4. Tool calls are validated by the SDK via Zod, then timestamp values are deserialized (`number` → `Date`)
 5. Your `getData` function is called with typed filters (including pagination and sort)
-6. Results are formatted as JSON (`rows` + `total`) or stats (`total` + `facets`)
+6. Results are formatted as JSON (`rows` + `total`) or metadata (`total` + `facets`)
 
 ## Dependencies
 

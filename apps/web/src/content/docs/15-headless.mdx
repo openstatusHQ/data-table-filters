@@ -7,7 +7,7 @@ faq:
   - question: "What does the client need to know about the table ahead of time?"
     answer: "Nothing. It fetches a manifest from your endpoint — the schema, which column identifies a row, what the server can compute, and what may be done to a row — and derives columns, filters, sheet fields and URL state from it. There is no per-column code in the app."
   - question: "Does the endpoint have to use SuperJSON or a timestamp cursor?"
-    answer: "No. The transport option covers base URL, headers, credentials and response parsing, and pagination is pluggable — timestamp cursor, opaque cursor, or offset. schemaJsonParser revives timestamp columns from plain ISO strings using the schema, so an endpoint that returns ordinary JSON works unchanged."
+    answer: "No. DataTableRemote reads SuperJSON and plain JSON alike out of the box, reviving timestamp columns from ISO strings or epoch numbers using the manifest's schema, so an endpoint that returns ordinary JSON works unchanged. The transport option covers base URL, headers, credentials and response parsing, and pagination is pluggable — timestamp cursor, opaque cursor, or offset."
   - question: "What happens if my endpoint cannot compute facets or row counts?"
     answer: "Say so in the manifest's capabilities and the table degrades instead of rendering empty. Without facets it falls back to faceting the rows it has loaded; a count it cannot compute is left blank rather than shown as zero; without backwardPagination the live button is not rendered at all."
   - question: "Is it safe to render a schema from a server I do not control?"
@@ -158,9 +158,34 @@ createTableManifest({
 
 When the manifest or the rows answer 401 or 403, the client throws
 `TableManifestAuthError` or `DataTableAuthError` (both carry `status` and the
-scheme from `WWW-Authenticate`), does not retry, and `DataTableRemote`'s default
-error slot says the table needs credentials, names the scheme, and points at
-`transport.headers` or a server-side proxy. Pass `errorSlot` to render your own.
+scheme from `WWW-Authenticate`) and does not retry: the same request with the
+same credentials gets the same answer. For the rows that is the default of the
+options `createDataTableQueryOptions` builds, so it holds outside
+`DataTableRemote` too; other failures keep your `QueryClient`'s retry setting,
+and a `queryOptions.retry` you pass replaces the policy outright.
+
+The two statuses get different messages. A **401** means the credentials were
+missing or invalid: `DataTableRemote`'s default error slot says the table needs
+credentials, names the scheme, and points at `transport.headers` or a
+server-side proxy. A **403** means they were understood and refused, so the
+message says access was refused and points at the account's or token's
+permissions instead of telling a signed-in user to add a token. Pass
+`errorSlot` to render your own.
+
+**Cross-origin, `manifest.auth` is the reliable source of the scheme.** In a
+browser, a cross-origin response only exposes the
+[CORS-safelisted response headers](https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)
+(`Cache-Control`, `Content-Language`, `Content-Length`, `Content-Type`,
+`Expires`, `Last-Modified`, `Pragma`). `WWW-Authenticate` is not one of them, so
+the client reads `null` and the error's `scheme` is `undefined` unless the
+endpoint sends `Access-Control-Expose-Headers: WWW-Authenticate`. It is allowed
+to (only `Set-Cookie` and `Set-Cookie2` can never be exposed), but most do not.
+The 401 or 403 itself also needs `Access-Control-Allow-Origin`, as must any
+preflight the request's headers trigger; without it the browser reports a
+network error and the client never sees the status at all. Same-origin
+requests, and the proxy below (which strips the upstream's
+`WWW-Authenticate`), have no such limit on the status, but only the manifest's
+`auth` names the scheme everywhere, so declare it there.
 
 **In another language.** Serve the manifest as JSON that validates against the
 schema, then implement the list endpoint from the
@@ -188,7 +213,16 @@ The query string for the data endpoint is derived from the manifest: column
 filters are written the way the URL state writes them (`?latency=100-3000`,
 `?sort=date.desc`), and the pagination strategy's own keys (`cursor`,
 `direction`, `offset`, `size`) are passed through. Pass `searchParamsSerializer`
-when you already have one built from a schema in your app.
+when you already have one built from a schema in your app. A sort on a dotted
+column key reads its direction after the **last** dot: `?sort=timing.dns.desc`
+is column `timing.dns`, descending.
+
+The manifest's `defaults.sort` and `defaults.size` are sent with the request
+whenever the URL leaves them unset, so the rows arrive in the order the header
+shows. A sort in the URL wins, and clearing it falls back to the default.
+`size` is only filled in under the default timestamp cursor: a `pagination`
+strategy you pass may own `size` itself (`offsetPagination` does), and is left
+in charge of it.
 
 Some keys already mean something in that query string: `cursor`, `direction`,
 `size`, `sort`, `uuid` and `live`, plus the pagination strategy's own (`offset`
@@ -310,26 +344,22 @@ headers, credentials, and how the body is parsed. See
     // once at module scope.
     headers: async () => ({ authorization: `Bearer ${await getToken()}` }),
     credentials: "include",
-    // The endpoint returns ordinary JSON rather than SuperJSON.
-    parseResponse: jsonParser(),
   }}
   pagination={offsetPagination({ size: 50 })}
 />
 ```
 
-To revive timestamp columns from ISO strings you need the schema, which means
-the manifest — so reach for `schemaJsonParser` where you already have one. With
-a snapshot that is straightforward:
+**Response parsing needs no configuration.** Without `parseResponse`,
+`DataTableRemote` reads the body with `autoParser(manifest.schema)`: a SuperJSON
+body (what this library's handlers send) and plain JSON (what any other
+endpoint sends) both work, and timestamp columns that arrive as ISO strings or
+epoch milliseconds are revived to `Date` from the manifest. A `parseResponse`
+you pass wins — `jsonParser()` to take the body exactly as sent,
+`schemaJsonParser(schema)` for plain JSON only, or your own.
 
-```tsx
-import { manifest } from "./manifest"; // a build-time snapshot
-
-<DataTableRemote
-  manifestEndpoint="/logs/api/schema"
-  initialManifest={manifest}
-  transport={{ parseResponse: schemaJsonParser(manifest.schema) }}
-/>;
-```
+`createDataTableQueryOptions` on its own still defaults to `superjsonParser`,
+since it has no schema to revive timestamps from; pass
+`parseResponse: autoParser(schema)` there for the same behaviour.
 
 A cross-origin endpoint needs CORS, and its action `href`s need to be
 allow-listed — see [Trust boundary](#trust-boundary).
@@ -398,7 +428,8 @@ What the proxy does, and does not do:
   with no query string. The request only picks between the data and manifest URL
   and supplies the query string, which is forwarded verbatim; it cannot change
   the host or the path. Redirects are not followed, so the key cannot be carried
-  somewhere else.
+  somewhere else: an upstream redirect is a 502 whose message says so, which
+  usually means `upstream` points at the wrong URL.
 - **Nothing from the browser by default.** Only `accept` and `if-none-match` are
   forwarded. Cookies and `authorization` go upstream only when listed in
   `forwardHeaders: ["authorization"]`; your configured `headers` win over them.
@@ -406,8 +437,18 @@ What the proxy does, and does not do:
   an upstream 401 or 403 reaches the table as-is, so its error state shows.
   `set-cookie`, hop-by-hop, `content-encoding`, `www-authenticate` and CORS
   headers are stripped.
+- **Per-user responses are not shared-cacheable.** When `authorize` is set,
+  `forwardHeaders` is non-empty or `headers` is a function, the rows may differ
+  per user, so the proxy sends `cache-control: private, no-store` in place of
+  the upstream value — a CDN never serves one user's rows to another. A static
+  `headers` object with none of these keeps the upstream `cache-control`.
 - **A network failure is a 502** with a JSON body that names neither the
   upstream URL nor any header.
+- **Upstream requests time out after 30 seconds.** The deadline covers the
+  whole exchange, body included; on expiry the request is aborted and the
+  table gets a 504 with the same kind of body. Change it with `timeoutMs`, or
+  pass `0` to disable it. A request the browser cancels is aborted upstream
+  too.
 
 `createTableProxyHandler` returns `{ GET, data, manifest }`. `data` and
 `manifest` always proxy to their one URL — mount those explicitly in a framework

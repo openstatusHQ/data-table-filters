@@ -1,4 +1,8 @@
-import { DataTableAuthError } from "@dtf/registry/lib/data-table";
+import {
+  createDataTableQueryOptions,
+  DataTableAuthError,
+  jsonParser,
+} from "@dtf/registry/lib/data-table";
 import {
   createTableManifest,
   TableManifestAuthError,
@@ -6,7 +10,8 @@ import {
   type TableManifest,
 } from "@dtf/registry/lib/table-schema";
 import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import SuperJSON from "superjson";
+import { describe, expect, it, vi } from "vitest";
 import { field } from "../../../lib/store/schema";
 import {
   col,
@@ -19,8 +24,9 @@ import {
   describeAuthFailure,
   schemaIdentity,
   toColumnFilters,
-  withoutAuthRetry,
+  withManifestDefaults,
   withoutReservedFilters,
+  withRemoteParser,
 } from "./data-table-remote";
 
 function manifestWith(keys: string[]): TableManifest {
@@ -322,43 +328,178 @@ describe("describeAuthFailure", () => {
   });
 });
 
-describe("withoutAuthRetry", () => {
-  const auth = new DataTableAuthError({
+describe("describeAuthFailure on a 403", () => {
+  const forbidden = new DataTableAuthError({
     message: "denied",
-    status: 401,
+    status: 403,
     url: "/api/logs",
-  });
-  const other = new Error("boom");
-
-  it("never retries an auth failure", () => {
-    const retry = withoutAuthRetry(new QueryClient());
-    expect(retry(0, auth)).toBe(false);
+    scheme: "Bearer",
   });
 
-  it("defaults to three retries for anything else", () => {
-    const retry = withoutAuthRetry(new QueryClient());
-    expect(retry(2, other)).toBe(true);
-    expect(retry(3, other)).toBe(false);
+  it("says the credentials were refused, not missing", () => {
+    const message = describeAuthFailure(forbidden, { type: "bearer" });
+    expect(message).toContain("/api/logs answered 403");
+    expect(message).toContain("refused");
+    expect(message).toContain("permissions");
   });
 
-  it("respects the client's numeric, boolean and function defaults", () => {
-    const numeric = withoutAuthRetry(
-      new QueryClient({ defaultOptions: { queries: { retry: 1 } } }),
+  it("does not tell a signed-in user to add a token", () => {
+    const message = describeAuthFailure(forbidden, { type: "bearer" })!;
+    expect(message).not.toContain("needs credentials");
+    expect(message).not.toContain("transport.headers");
+    expect(message).not.toContain("bearer token");
+  });
+
+  it("words a manifest 403 the same way", () => {
+    const message = describeAuthFailure(
+      new TableManifestAuthError({ status: 403, url: "/api/logs/schema" }),
+    )!;
+    expect(message).toContain("/api/logs/schema answered 403");
+    expect(message).toContain("refused");
+    expect(message).not.toContain("transport.headers");
+  });
+});
+
+describe("withManifestDefaults", () => {
+  const defaults = { sort: { id: "date", desc: true }, size: 25 };
+
+  it("fills sort and size the search state leaves unset", () => {
+    expect(withManifestDefaults({ level: null, sort: null }, defaults)).toEqual(
+      { level: null, sort: { id: "date", desc: true }, size: 25 },
     );
-    expect(numeric(0, other)).toBe(true);
-    expect(numeric(1, other)).toBe(false);
+  });
 
-    const off = withoutAuthRetry(
-      new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-    );
-    expect(off(0, other)).toBe(false);
+  it("keeps an explicit sort and size", () => {
+    const search = { sort: { id: "host", desc: false }, size: 10 };
+    expect(withManifestDefaults(search, defaults)).toBe(search);
+  });
 
-    const fn = withoutAuthRetry(
-      new QueryClient({
-        defaultOptions: { queries: { retry: (count) => count < 5 } },
+  it("returns the same object when the manifest has no defaults", () => {
+    const search = { sort: null };
+    expect(withManifestDefaults(search, undefined)).toBe(search);
+    expect(withManifestDefaults(search, { columnVisibility: {} })).toBe(search);
+  });
+
+  it("leaves size alone under a host pagination strategy", () => {
+    expect(
+      withManifestDefaults({ sort: null }, defaults, { fillSize: false }),
+    ).toEqual({ sort: { id: "date", desc: true } });
+  });
+
+  it("sends the defaults on the first request", async () => {
+    const manifest = createTableManifest({
+      schema: createTableSchema({
+        date: col.timestamp().label("Date").sortable(),
+        host: col.string().label("Host"),
       }),
+      primaryKey: "host",
+      defaults,
+    });
+    const filterSchema = generateFilterSchema(
+      createTableSchema.fromJSON(manifest.schema).definition,
+      { sort: field.sort() },
     );
-    expect(fn(4, other)).toBe(true);
-    expect(fn(0, auth)).toBe(false);
+    const requests: string[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      requests.push(url);
+      return Response.json({
+        data: [],
+        meta: {
+          totalRowCount: 0,
+          filterRowCount: 0,
+          chartData: [],
+          facets: {},
+        },
+        nextCursor: null,
+        prevCursor: null,
+      });
+    });
+    const options = createDataTableQueryOptions<
+      Record<string, unknown>[],
+      unknown
+    >({
+      queryKeyPrefix: "remote",
+      apiEndpoint: "/api/logs",
+      searchParamsSerializer: createRemoteSearchParamsSerializer(
+        filterSchema.definition,
+      ),
+      transport: {
+        fetch: fetchMock as unknown as typeof fetch,
+        parseResponse: jsonParser(),
+      },
+    });
+    await new QueryClient().fetchInfiniteQuery(
+      options(
+        withManifestDefaults({ sort: null, host: null }, manifest.defaults),
+      ),
+    );
+    const params = new URL(requests[0]!, "http://x").searchParams;
+    expect(params.get("sort")).toBe("date.desc");
+    expect(params.get("size")).toBe("25");
+  });
+});
+
+describe("withRemoteParser", () => {
+  const manifest = createTableManifest({
+    schema: createTableSchema({
+      id: col.string().label("ID"),
+      created_at: col.timestamp().label("Created"),
+    }),
+    primaryKey: "id",
+  });
+  const at = new Date("2026-01-02T03:04:05.000Z");
+  const payload = {
+    data: [{ id: "a", created_at: at }],
+    meta: { totalRowCount: 1, filterRowCount: 1, chartData: [], facets: {} },
+    nextCursor: null,
+    prevCursor: null,
+  };
+
+  async function fetchRows(body: string, parseResponse?: typeof jsonParser) {
+    const transport = withRemoteParser(
+      {
+        fetch: (async () =>
+          new Response(body, {
+            headers: { "content-type": "application/json" },
+          })) as unknown as typeof fetch,
+        ...(parseResponse ? { parseResponse: parseResponse() } : {}),
+      },
+      manifest.schema,
+    );
+    const options = createDataTableQueryOptions<
+      Record<string, unknown>[],
+      unknown
+    >({
+      queryKeyPrefix: "remote",
+      apiEndpoint: "/api/rows",
+      searchParamsSerializer: () => "",
+      transport,
+    });
+    const data = await new QueryClient().fetchInfiniteQuery(options({}));
+    return data.pages[0]!.data;
+  }
+
+  it("reads a SuperJSON body, as this library's handlers send it", async () => {
+    const rows = await fetchRows(JSON.stringify(SuperJSON.stringify(payload)));
+    expect(rows[0]!.created_at).toEqual(at);
+  });
+
+  it("reads plain JSON with ISO timestamps, reviving them from the schema", async () => {
+    const rows = await fetchRows(JSON.stringify(payload));
+    expect(rows[0]!.created_at).toBeInstanceOf(Date);
+    expect(rows[0]!.created_at).toEqual(at);
+    expect(rows[0]!.id).toBe("a");
+  });
+
+  it("lets an explicit parseResponse win", async () => {
+    const rows = await fetchRows(JSON.stringify(payload), jsonParser);
+    expect(rows[0]!.created_at).toBe(at.toISOString());
+  });
+
+  it("keeps the rest of the host's transport", () => {
+    const headers = { authorization: "Bearer t" };
+    const transport = withRemoteParser({ headers }, manifest.schema);
+    expect(transport.headers).toBe(headers);
+    expect(transport.parseResponse).toBeTypeOf("function");
   });
 });

@@ -194,7 +194,7 @@ describe("table manifest JSON Schema", () => {
   const rejectedByBoth: Record<string, unknown> = {
     "a non-object": "manifest",
     "an unknown version": { ...base, version: 2 },
-    "a missing schema": { version: 1, primaryKey: "uuid" },
+    "a missing schema": { version: "0.0.1", primaryKey: "uuid" },
     "a schema without columns": {
       ...base,
       schema: { version: 1, columns: [] },
@@ -214,7 +214,7 @@ describe("table manifest JSON Schema", () => {
       },
       primaryKey: "c0",
     },
-    "a missing primaryKey": { version: 1, schema: base.schema },
+    "a missing primaryKey": { version: "0.0.1", schema: base.schema },
     "a non-string primaryKey": { ...base, primaryKey: 1 },
     "only a column with a reserved key": {
       ...base,
@@ -233,8 +233,11 @@ describe("table manifest JSON Schema", () => {
     expect(() => parseTableManifest(manifest)).toThrow(TableManifestError);
   });
 
-  // Fields the parser repairs or drops rather than throwing on: the schema
-  // says what a conforming endpoint sends, the parser what a client survives.
+  // Fields the parser normalizes, repairs or drops rather than throwing on: the
+  // schema says what a conforming endpoint sends, the parser what a client
+  // survives. A missing or legacy `version` is the normalizing kind — the
+  // schema keeps `version` required, and the parser reads it as the current
+  // version.
   const rejectedBySchemaRepairedByParser: Record<string, unknown> = {
     "an unknown auth type": { ...base, auth: { type: "oauth2" } },
     "an apiKey auth with no header": { ...base, auth: { type: "apiKey" } },
@@ -261,6 +264,9 @@ describe("table manifest JSON Schema", () => {
     },
     "a non-integer default size": { ...base, defaults: { size: 1.5 } },
     "the legacy numeric version 1": { ...base, version: 1 },
+    "a manifest with no version": Object.fromEntries(
+      Object.entries(base).filter(([key]) => key !== "version"),
+    ),
     "an enum column without enumValues": {
       ...base,
       schema: {
@@ -278,7 +284,7 @@ describe("table manifest JSON Schema", () => {
   };
 
   it.each(Object.entries(rejectedBySchemaRepairedByParser))(
-    "rejects %s, which the parser drops",
+    "rejects %s, which the parser normalizes, repairs or drops",
     (_name, manifest) => {
       expect(validate(manifest)).toBe(false);
       const parsed = parseTableManifest(manifest);

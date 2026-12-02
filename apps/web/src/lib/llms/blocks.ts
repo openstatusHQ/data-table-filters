@@ -209,7 +209,7 @@ export const RECIPES: Recipe[] = [
       "data-table-remote",
     ],
     notes:
-      'Serve a manifest with createTableManifest + createTableManifestHandler on the endpoint that owns the data, then render <DataTableRemote manifestEndpoint="/api/logs/schema" />. Pass initialManifest (a build-time snapshot or a server prefetch) to avoid a round trip before the first paint. Use the transport option for another origin, short-lived per-user auth tokens, or a plain-JSON API. If the upstream needs a long-lived API key, install data-table-proxy and mount createTableProxyHandler as a same-origin route (app/api/orders/route.ts plus app/api/orders/schema/route.ts re-exporting its GET) so the key stays on the server, with an authorize hook to require a signed-in user.',
+      'Serve a manifest with createTableManifest + createTableManifestHandler on the endpoint that owns the data, then render <DataTableRemote manifestEndpoint="/api/logs/schema" />. Pass initialManifest (a build-time snapshot or a server prefetch) to avoid a round trip before the first paint. Use the transport option for another origin, short-lived per-user auth tokens, or a plain-JSON API. If the upstream needs a long-lived API key, install the proxy separately (npx shadcn@latest add @data-table-filters/data-table-proxy) and mount createTableProxyHandler as a same-origin route (app/api/orders/route.ts plus app/api/orders/schema/route.ts re-exporting its GET) so the key stays on the server, with an authorize hook to require a signed-in user.',
   },
   {
     id: "actionable-table",

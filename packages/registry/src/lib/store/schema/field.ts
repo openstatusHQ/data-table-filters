@@ -166,22 +166,44 @@ function array<T>(itemBuilder: FieldBuilder<T>): FieldBuilder<T[]> {
   });
 }
 
+/** `{ id: "timing.dns", desc: true }` → `"timing.dns.desc"`. */
+export function serializeSortValue(value: {
+  id: string;
+  desc: boolean;
+}): string {
+  return `${value.id}${SORT_DELIMITER}${value.desc ? "desc" : "asc"}`;
+}
+
+/**
+ * `"timing.dns.desc"` → `{ id: "timing.dns", desc: true }`.
+ *
+ * The direction is read after the *last* delimiter: column keys may contain
+ * the delimiter themselves (the `"timing.dns"` nested-key convention), so
+ * splitting at the first one turned `timing.dns.desc` into column `timing`,
+ * ascending. A value with no `asc`/`desc` suffix is taken whole as the column
+ * key, ascending — which keeps a bare `?sort=date` working and does not cut a
+ * dotted key in two.
+ */
+export function parseSortValue(
+  str: string,
+): { id: string; desc: boolean } | null {
+  if (!str) return null;
+  const index = str.lastIndexOf(SORT_DELIMITER);
+  const suffix = index === -1 ? "" : str.slice(index + SORT_DELIMITER.length);
+  const hasDirection = suffix === "asc" || suffix === "desc";
+  const id = hasDirection ? str.slice(0, index) : str;
+  if (!id) return null;
+  return { id, desc: suffix === "desc" };
+}
+
 // Sort field { id: string, desc: boolean }
 function sort(): FieldBuilder<{ id: string; desc: boolean } | null> {
   return createFieldBuilder<{ id: string; desc: boolean } | null>({
     type: "sort",
     defaultValue: null,
     delimiter: SORT_DELIMITER,
-    serialize: (value) => {
-      if (value === null) return "";
-      return `${value.id}${SORT_DELIMITER}${value.desc ? "desc" : "asc"}`;
-    },
-    parse: (str) => {
-      if (!str) return null;
-      const [id, desc] = str.split(SORT_DELIMITER);
-      if (!id) return null;
-      return { id, desc: desc === "desc" };
-    },
+    serialize: (value) => (value === null ? "" : serializeSortValue(value)),
+    parse: parseSortValue,
   });
 }
 

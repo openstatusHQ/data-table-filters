@@ -46,7 +46,7 @@ only implicitly inside the client's serializer. They are now written down as
 | `cursor`       | Page cursor — epoch ms for the default strategy                   |
 | `direction`    | `next` (older) or `prev` (newer)                                  |
 | `size`         | Page size — a target, see [Cursor Pagination](#cursor-pagination) |
-| `sort`         | `<columnKey>.<asc\|desc>`                                         |
+| `sort`         | `<columnKey>.<asc\|desc>`, split at the **last** dot              |
 | `uuid`, `live` | View state — these never narrow the result set                    |
 
 Every other parameter is a column key:
@@ -59,7 +59,9 @@ Every other parameter is a column key:
 | `input`     | `?host=example.com`                            |
 
 Two constraints follow from the delimiters: a checkbox value may not contain a
-comma, and slider or timerange bounds may not be negative.
+comma, and slider or timerange bounds may not be negative. Column keys may
+contain dots (`timing.dns`), so read a sort's direction after the last dot:
+`?sort=timing.dns.desc` is column `timing.dns`, descending.
 
 Because `uuid` and `live` do not narrow results, an endpoint that rejects
 unrecognised query parameters will break on them. Ignore what you do not know.
@@ -100,11 +102,18 @@ endpoints:
    [Manifest spec](/docs/headless#manifest-spec).
 2. **The list**, answering the [request format](#request-format) with the
    [response shape](#api-response-shape). SuperJSON is optional: send plain JSON
-   with ISO timestamps and use `schemaJsonParser` on the client.
+   with ISO timestamps. `DataTableRemote` detects the encoding and revives
+   timestamp columns from the manifest without configuration; with
+   `createDataTableQueryOptions` directly, pass
+   `transport.parseResponse: autoParser(schema)` (or `schemaJsonParser`).
 
 Ignore query parameters you do not know. If the endpoint needs credentials,
 declare the scheme in the manifest's `auth` and answer `401` with a
-`WWW-Authenticate` header when they are missing, so the table can say so.
+`WWW-Authenticate` header when they are missing or invalid, so the table can
+say so. Answer `403` when they are valid but do not grant access; the table
+words that as refused rather than missing. A browser on another origin can
+only read `WWW-Authenticate` if you list it in `Access-Control-Expose-Headers`,
+which is why the manifest's `auth` is the dependable place to name the scheme.
 
 A working reference in Python, standard library only, is in
 [`examples/manifest-server-python`](https://github.com/openstatusHQ/data-table-filters/tree/main/examples/manifest-server-python).

@@ -4,7 +4,6 @@
  * This module bridges our schema field definitions to nuqs parser format.
  */
 
-import { SORT_DELIMITER } from "@dtf/registry/lib/delimiters";
 import {
   createParser,
   parseAsArrayOf,
@@ -15,6 +14,7 @@ import {
   parseAsTimestamp,
   type ParserBuilder,
 } from "nuqs/server";
+import { parseSortValue, serializeSortValue } from "../../schema/field";
 import type {
   FieldBuilder,
   FieldConfig,
@@ -71,15 +71,11 @@ function fieldConfigToParser(
       ) as ParserBuilder<unknown>;
 
     case "sort":
+      // The same rule as `field.sort()`, so the URL adapter and the schema's
+      // own parse agree on dotted column keys (`timing.dns.desc`).
       return createParser({
-        parse(queryValue: string) {
-          const [id, desc] = queryValue.split(SORT_DELIMITER);
-          if (!id) return null;
-          return { id, desc: desc === "desc" };
-        },
-        serialize(value: { id: string; desc: boolean }) {
-          return `${value.id}${SORT_DELIMITER}${value.desc ? "desc" : "asc"}`;
-        },
+        parse: parseSortValue,
+        serialize: serializeSortValue,
       }) as ParserBuilder<unknown>;
 
     default:

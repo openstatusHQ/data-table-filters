@@ -46,6 +46,17 @@ export interface TableMCPManifestConfig {
   manifestTtlMs?: number;
   /** Called with anything the manifest parser dropped. */
   onWarning?: (message: string) => void;
+  /**
+   * Runs before anything else on every request. Return `true` to proceed,
+   * `false` for a 401, or a `Response` to return it as-is (a 403, a redirect).
+   *
+   * Without it, anyone who can reach the route can read the upstream table
+   * with the server's credentials. Require a signed-in user here unless that
+   * data is public.
+   */
+  authorize?: (
+    request: Request,
+  ) => boolean | Response | Promise<boolean | Response>;
   /** Swappable `fetch`, for tests and runtimes that wrap it. */
   fetch?: typeof fetch;
 }

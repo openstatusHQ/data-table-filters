@@ -27,6 +27,7 @@ import random
 import sqlite3
 import sys
 import threading
+import traceback
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -47,6 +48,9 @@ RESERVED_PARAMS = frozenset({"cursor", "direction", "size", "sort", "uuid", "liv
 DEFAULT_SIZE = 40
 MAX_SIZE = 200
 UNIX_MS_MIN = 1_000_000_000_000  # 13-digit epoch ms, same test as normalize.ts
+# 9999-12-31T23:59:59.999Z, the last instant `datetime` can represent. Anything
+# larger is not a date: it would overflow `datetime` and SQLite's INTEGER.
+UNIX_MS_MAX = 253_402_300_799_999
 
 BASE_PATH = "/api/orders"
 SCHEMA_PATH = f"{BASE_PATH}/schema"
@@ -323,12 +327,19 @@ def _as_number(text: str) -> float | None:
     return value if value == value and value not in (float("inf"), float("-inf")) else None
 
 
+def _is_ascii_digits(text: str) -> bool:
+    # `str.isdigit` alone accepts "²" and other non-ASCII digits that `int`
+    # then refuses.
+    return text.isascii() and text.isdigit()
+
+
 def _as_epoch_ms(text: str) -> int | None:
     # Only epoch milliseconds: an ISO date contains "-", the range delimiter,
-    # so it cannot be written into this parameter anyway.
-    if text.isdigit():
+    # so it cannot be written into this parameter anyway. A value outside the
+    # dates `datetime` can represent is ignored like any other garbage.
+    if _is_ascii_digits(text) and len(text) <= len(str(UNIX_MS_MAX)):
         value = int(text)
-        return value if value >= UNIX_MS_MIN else None
+        return value if UNIX_MS_MIN <= value <= UNIX_MS_MAX else None
     return None
 
 
@@ -415,7 +426,9 @@ def parse_sort(raw: str | None) -> tuple[str, bool]:
 
 
 def parse_size(raw: str | None) -> int:
-    if raw is None or not raw.lstrip("-").isdigit():
+    # At most one leading minus: `lstrip` let "--1" through to `int`, which
+    # raised. A negative size clamps to 1 like any other small one.
+    if raw is None or not _is_ascii_digits(raw.removeprefix("-")):
         return DEFAULT_SIZE
     return max(1, min(MAX_SIZE, int(raw)))
 
@@ -437,6 +450,9 @@ def decode_cursor(token: str, sort_key: str, desc: bool) -> tuple[Any, str]:
     if cursor_key != sort_key or cursor_desc != desc or not isinstance(row_id, str):
         raise BadRequest("cursor does not belong to the current sort")
     if not isinstance(value, (int, float, str)) or isinstance(value, bool):
+        raise BadRequest("malformed cursor")
+    if isinstance(value, int) and not -(2**63) <= value < 2**63:
+        # SQLite's INTEGER is 64-bit; a bigger value cannot be bound.
         raise BadRequest("malformed cursor")
     return value, row_id
 
@@ -510,7 +526,10 @@ class Store:
         if direction == "prev":
             raise BadRequest("backward pagination is not supported (backwardPagination: false)")
 
-        if cursor and cursor.isdigit():
+        if cursor and _is_ascii_digits(cursor):
+            # Beyond the last representable date it cannot be bound to SQLite.
+            if len(cursor) > len(str(UNIX_MS_MAX)) or int(cursor) > UNIX_MS_MAX:
+                raise BadRequest("malformed cursor")
             page, next_cursor = self._timestamp_page(where3, params3, sort_key, desc, int(cursor), size)
         else:
             page, next_cursor = self._keyset_page(where3, params3, sort_key, desc, cursor or None, size)
@@ -693,7 +712,7 @@ class Handler(BaseHTTPRequestHandler):
         # A preflight never carries credentials, so it is never authenticated.
         self._send(HTTPStatus.NO_CONTENT)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def _get(self) -> None:
         url = urlsplit(self.path)
         path = url.path.rstrip("/") or "/"
 
@@ -729,6 +748,25 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
             return
         self._send(HTTPStatus.OK, payload, {"Cache-Control": "no-store"})
+
+    def _guarded(self, handle: Any) -> None:
+        """Run one request; any unexpected exception becomes a 500 JSON body.
+
+        Without this, `BaseHTTPRequestHandler` drops the connection and the
+        client sees a network error rather than a response it can report. The
+        exception is logged to stderr; the body never echoes it.
+        """
+        try:
+            handle()
+        except Exception:  # noqa: BLE001 — the last line of defence
+            self.log_error("unhandled error for %s:\n%s", self.path, traceback.format_exc())
+            try:
+                self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal server error"})
+            except Exception:  # noqa: BLE001 — headers already sent, or socket gone
+                self.close_connection = True
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._guarded(self._get)
 
     do_HEAD = do_GET
 

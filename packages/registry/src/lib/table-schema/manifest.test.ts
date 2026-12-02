@@ -658,7 +658,11 @@ describe("fetchTableManifest", () => {
       expect(error.status).toBe(status);
       expect(error.url).toBe("https://api.example.com/schema");
       expect(error.scheme).toBe("Bearer");
-      expect(error.message).toContain("needs credentials");
+      // 401 is missing or invalid credentials; 403 is a refusal, and must not
+      // tell a signed-in user to add a token.
+      expect(error.message).toContain(
+        status === 401 ? "needs credentials" : "refused the request",
+      );
     },
   );
 

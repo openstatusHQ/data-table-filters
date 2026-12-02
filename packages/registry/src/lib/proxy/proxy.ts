@@ -46,10 +46,22 @@ export type TableProxyOptions = {
    *
    * Without it, anyone who can reach the route can read the upstream data with
    * your key. Require a signed-in user here unless that data is public.
+   *
+   * When `authorize` is set, `forwardHeaders` is non-empty or `headers` is a
+   * function, the response may be per-user, so the proxy replaces the
+   * upstream `cache-control` with `private, no-store` to keep it out of
+   * shared caches. Otherwise the upstream value passes through.
    */
   authorize?: (
     request: Request,
   ) => boolean | Response | Promise<boolean | Response>;
+  /**
+   * Deadline for the whole upstream exchange, in milliseconds, including
+   * reading the body. On expiry the upstream request is aborted and the
+   * browser gets a 504. `0` disables it (the request then ends only when the
+   * client aborts or upstream answers). Default `30000`.
+   */
+  timeoutMs?: number;
   /** Swappable `fetch`, for tests and for runtimes that wrap it. */
   fetch?: typeof fetch;
 };
@@ -104,6 +116,16 @@ const STRIPPED_RESPONSE = new Set([
 ]);
 
 const SCHEMA_SUFFIX = /\/schema\/?$/;
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+/** Upstream redirects are never followed: the key would go along. */
+function isRedirect(response: Response): boolean {
+  return (
+    response.type === "opaqueredirect" ||
+    (response.status >= 300 && response.status < 400 && response.status !== 304)
+  );
+}
 
 function json(status: number, body: unknown, headers?: HeadersInit) {
   const response = new Response(JSON.stringify(body), { status, headers });
@@ -191,6 +213,17 @@ export function createTableProxyHandler(
     manifestUrl.pathname = `${dataUrl.pathname.replace(/\/$/, "")}/schema`;
   }
   const allowlist = options.forwardHeaders ?? [];
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
+    throw new TypeError(
+      "createTableProxyHandler: `timeoutMs` must be a non-negative number of milliseconds (0 disables the timeout)",
+    );
+  }
+  // The response may differ per user, so no shared cache may keep it.
+  const perUser =
+    options.authorize !== undefined ||
+    allowlist.length > 0 ||
+    typeof options.headers === "function";
 
   async function proxy(request: Request, target: URL): Promise<Response> {
     if (request.method !== "GET") {
@@ -215,28 +248,52 @@ export function createTableProxyHandler(
         : options.headers;
     new Headers(configured).forEach((value, name) => headers.set(name, value));
 
+    const deadline = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null;
+    const signal = deadline
+      ? AbortSignal.any([request.signal, deadline])
+      : request.signal;
+
+    // Neither the URL (its query may be sensitive) nor an error's cause (it
+    // may quote the request) is safe to hand to the browser.
     let upstream: Response;
     try {
       upstream = await (options.fetch ?? fetch)(url, {
         method: "GET",
         headers,
-        // A redirect would carry the key to wherever it points; fail instead.
-        redirect: "error",
-        signal: request.signal,
+        // A redirect would carry the key to wherever it points, so it is
+        // never followed: "manual" hands it back and it is refused below.
+        redirect: "manual",
+        signal,
       });
     } catch {
-      // Neither the URL (its query may be sensitive) nor the cause (it may
-      // quote the request) is safe to hand to the browser.
+      if (deadline?.aborted && !request.signal.aborted) {
+        return json(504, {
+          error: "Gateway timeout",
+          message: "The upstream table endpoint did not respond in time.",
+        });
+      }
       return json(502, {
         error: "Bad gateway",
         message: "The upstream table endpoint could not be reached.",
       });
     }
 
+    if (isRedirect(upstream)) {
+      await upstream.body?.cancel().catch(() => {});
+      return json(502, {
+        error: "Bad gateway",
+        message:
+          "The upstream table endpoint answered with a redirect, which the proxy does not follow. Check the configured upstream URL.",
+      });
+    }
+
+    const outgoing = responseHeaders(upstream.headers);
+    if (perUser) outgoing.set("cache-control", "private, no-store");
+
     return new Response(upstream.body, {
       status: upstream.status,
       statusText: upstream.statusText,
-      headers: responseHeaders(upstream.headers),
+      headers: outgoing,
     });
   }
 

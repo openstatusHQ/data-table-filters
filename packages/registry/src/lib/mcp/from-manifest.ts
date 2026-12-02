@@ -75,9 +75,24 @@ function authError(which: "manifest" | "data", status: number): UpstreamError {
   );
 }
 
-/** `https://x/orders/schema` → `https://x/orders`. Same rule as `defaultDataEndpoint`. */
+/**
+ * `https://x/orders/schema` → `https://x/orders`. Same rule as
+ * `defaultDataEndpoint`, applied to the path only: a query string is kept
+ * (it may select a tenant) and a fragment, which `fetch` never sends, is
+ * dropped.
+ */
 export function defaultDataUrl(manifestUrl: string): string {
-  return manifestUrl.replace(/\/schema\/?$/, "") || "/";
+  let url: URL;
+  let relative = false;
+  try {
+    url = new URL(manifestUrl);
+  } catch {
+    url = new URL(manifestUrl, "http://relative.invalid");
+    relative = true;
+  }
+  url.pathname = url.pathname.replace(/\/schema\/?$/, "") || "/";
+  url.hash = "";
+  return relative ? `${url.pathname}${url.search}` : url.href;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -167,8 +182,10 @@ export function deriveManifestTool(
     .positive()
     .optional()
     .describe("Rows to return");
+  // The list contract allows a string or a number; a numeric `nextCursor`
+  // must be accepted back as-is.
   shape.cursor = z
-    .string()
+    .union([z.string(), z.number()])
     .optional()
     .describe(
       "Pass `nextCursor` from the previous result to get the next page",
@@ -262,10 +279,11 @@ export function createTableMCPHandlerFromManifest(
           "Could not reach the upstream manifest endpoint.",
         );
       }
-      // The response arrived but was not a usable manifest. Parse errors
-      // describe the payload's shape, never the request.
+      // The response arrived but was not a usable manifest (not JSON, or not
+      // a valid manifest). The parser's message is not passed on: the
+      // non-JSON one embeds the manifest URL.
       throw new UpstreamError(
-        `The upstream manifest is not usable: ${cause instanceof Error ? cause.message : "invalid manifest"}`,
+        "The upstream manifest is not usable: the endpoint did not answer with a valid table manifest.",
       );
     }
     return deriveManifestTool(manifest, config.description);
@@ -289,9 +307,18 @@ export function createTableMCPHandlerFromManifest(
     tool: ManifestTool,
     rawFilters: Record<string, unknown> | undefined,
   ): Promise<ListPayload> {
-    const filters = rawFilters
+    const filters: Record<string, unknown> = rawFilters
       ? deserializeFilters(tool.filterSchema, rawFilters)
       : {};
+    // The endpoint's declared defaults, for whatever the call left out — the
+    // same request the table itself sends on first load.
+    const { defaults } = tool.manifest;
+    if (defaults?.sort && filters.sort === undefined) {
+      filters.sort = defaults.sort;
+    }
+    if (defaults?.size !== undefined && filters.size === undefined) {
+      filters.size = defaults.size;
+    }
     const query = stateToSearchString(tool.filterSchema, filters);
     const separator = dataUrl.includes("?") ? "&" : "?";
     const url = query ? `${dataUrl}${separator}${query.slice(1)}` : dataUrl;
@@ -401,6 +428,19 @@ export function createTableMCPHandlerFromManifest(
   }
 
   return async function handler(request: Request): Promise<Response> {
+    // Before anything else, including the method check: an unauthorized
+    // caller learns nothing about the route.
+    if (config.authorize) {
+      const verdict = await config.authorize(request);
+      if (verdict instanceof Response) return verdict;
+      if (verdict !== true) {
+        return new Response(JSON.stringify({ error: "Unauthorized" }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        });
+      }
+    }
+
     // Answered before the manifest is loaded: a GET never needs it.
     if (request.method === "GET") return methodNotAllowed();
 

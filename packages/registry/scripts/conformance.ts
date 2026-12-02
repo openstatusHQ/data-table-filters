@@ -7,12 +7,21 @@
  * The logic lives in `conformance-cli.ts`; this file only wires it to the
  * process.
  */
-import { main } from "./conformance-cli";
+import { EXIT, main, unexpectedErrorMessage } from "./conformance-cli";
+
+const argv = process.argv.slice(2);
 
 // Not top-level await: the package is CommonJS as far as tsx is concerned.
-void main(process.argv.slice(2), {
+void main(argv, {
   stdout: (text) => process.stdout.write(`${text}\n`),
   stderr: (text) => process.stderr.write(`${text}\n`),
-}).then((code) => {
-  process.exitCode = code;
-});
+}).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (cause: unknown) => {
+    // One line, no stack, header values blanked: they are usually secrets.
+    process.stderr.write(`${unexpectedErrorMessage(cause, argv)}\n`);
+    process.exitCode = EXIT.failed;
+  },
+);

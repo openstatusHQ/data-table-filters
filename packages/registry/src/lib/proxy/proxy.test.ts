@@ -264,13 +264,17 @@ describe("createTableProxyHandler", () => {
       expect(calls[0].headers.get("proxy-authorization")).toBeNull();
     });
 
-    it("refuses to follow redirects and passes the abort signal", async () => {
+    it("never follows redirects and propagates the caller's abort", async () => {
       const { GET, calls } = setup();
       const controller = new AbortController();
       await GET(request("/api/orders", { signal: controller.signal }));
-      expect(calls[0].init.redirect).toBe("error");
+      expect(calls[0].init.redirect).toBe("manual");
       expect(calls[0].init.method).toBe("GET");
-      expect(calls[0].init.signal).toBeInstanceOf(AbortSignal);
+      const sent = calls[0].init.signal;
+      expect(sent).toBeInstanceOf(AbortSignal);
+      expect(sent?.aborted).toBe(false);
+      controller.abort();
+      expect(sent?.aborted).toBe(true);
     });
   });
 
@@ -278,7 +282,8 @@ describe("createTableProxyHandler", () => {
     it("passes status, body and content-type through", async () => {
       const body = JSON.stringify({ data: [{ id: 1 }], meta: {} });
       const { GET } = setup(
-        {},
+        // Static headers, no authorize, no forwardHeaders: not per-user.
+        { headers: { "x-api-key": SECRET } },
         () =>
           new Response(body, {
             status: 200,
@@ -394,11 +399,165 @@ describe("createTableProxyHandler", () => {
       });
       await GET(request("/api/orders"));
       await setup().GET(request("/api/orders"));
-      for (const spy of spies) {
-        expect(spy).not.toHaveBeenCalled();
+      try {
+        for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    });
+  });
+
+  describe("cache-control", () => {
+    const shared = () =>
+      new Response("{}", {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "cache-control": "public, s-maxage=600",
+        },
+      });
+
+    it("passes upstream cache-control through when nothing is per-user", async () => {
+      const { GET } = setup({ headers: { "x-api-key": SECRET } }, shared);
+      const response = await GET(request("/api/orders"));
+      expect(response.headers.get("cache-control")).toBe(
+        "public, s-maxage=600",
+      );
+    });
+
+    it("passes through with no headers option at all", async () => {
+      const { GET } = setup({ headers: undefined }, shared);
+      const response = await GET(request("/api/orders"));
+      expect(response.headers.get("cache-control")).toBe(
+        "public, s-maxage=600",
+      );
+    });
+
+    it.each<[string, Partial<TableProxyOptions>]>([
+      ["authorize is set", { headers: undefined, authorize: () => true }],
+      [
+        "forwardHeaders is non-empty",
+        { headers: undefined, forwardHeaders: ["x-tenant"] },
+      ],
+      ["headers is a function", { headers: () => ({ "x-api-key": SECRET }) }],
+    ])("forces private, no-store when %s", async (_label, options) => {
+      const { GET } = setup(options, shared);
+      const response = await GET(request("/api/orders"));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+    });
+
+    it("sets private, no-store even when upstream sends no cache-control", async () => {
+      const { GET } = setup({ authorize: () => true });
+      const response = await GET(request("/api/orders/schema"));
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+    });
+  });
+
+  describe("timeout", () => {
+    /** Answers only when aborted, like a hung upstream. */
+    function hang(): typeof fetch {
+      return ((_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          signal?.addEventListener("abort", () => reject(signal.reason));
+        })) as typeof fetch;
+    }
+
+    it("answers a hung upstream with a 504 that leaks nothing", async () => {
+      const { GET } = createTableProxyHandler({
+        upstream: "https://internal.example.com/orders",
+        headers: { "x-api-key": SECRET },
+        fetch: hang(),
+        timeoutMs: 20,
+      });
+      const response = await GET(request("/api/orders?token=abc"));
+
+      expect(response.status).toBe(504);
+      expect(response.headers.get("content-type")).toBe("application/json");
+      const text = await response.text();
+      expect(JSON.parse(text)).toMatchObject({ error: "Gateway timeout" });
+      expect(text).not.toContain("internal.example.com");
+      expect(text).not.toContain("token");
+      expect(text).not.toContain(SECRET);
+    });
+
+    it("defaults to 30 seconds", async () => {
+      const spy = vi.spyOn(AbortSignal, "timeout");
+      try {
+        await setup().GET(request("/api/orders"));
+        expect(spy).toHaveBeenCalledWith(30_000);
+      } finally {
         spy.mockRestore();
       }
     });
+
+    it("is disabled by 0: only the caller's signal is passed", async () => {
+      const spy = vi.spyOn(AbortSignal, "timeout");
+      try {
+        const controller = new AbortController();
+        const { GET, calls } = setup({ timeoutMs: 0 });
+        await GET(request("/api/orders", { signal: controller.signal }));
+        expect(spy).not.toHaveBeenCalled();
+        const sent = calls[0].init.signal;
+        expect(sent?.aborted).toBe(false);
+        controller.abort();
+        expect(sent?.aborted).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("answers a caller abort with a 502, not a 504", async () => {
+      const controller = new AbortController();
+      const { GET } = createTableProxyHandler({
+        upstream: UPSTREAM,
+        fetch: hang(),
+        timeoutMs: 10_000,
+      });
+      const pending = GET(
+        request("/api/orders", { signal: controller.signal }),
+      );
+      controller.abort();
+      expect((await pending).status).toBe(502);
+    });
+
+    it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])(
+      "rejects timeoutMs %s",
+      (timeoutMs) => {
+        expect(() =>
+          createTableProxyHandler({ upstream: UPSTREAM, timeoutMs }),
+        ).toThrow(TypeError);
+      },
+    );
+  });
+
+  describe("redirect", () => {
+    it.each([300, 301, 302, 303, 307, 308])(
+      "turns an upstream %i into a 502 that names the redirect, not the URL",
+      async (status) => {
+        const { GET } = setup(
+          {},
+          () =>
+            new Response(null, {
+              status,
+              headers: {
+                location: `https://login.example.com/sso?token=${SECRET}`,
+              },
+            }),
+        );
+        const response = await GET(request("/api/orders"));
+
+        expect(response.status).toBe(502);
+        expect(response.headers.get("location")).toBeNull();
+        const text = await response.text();
+        const body = JSON.parse(text) as { error: string; message: string };
+        expect(body.error).toBe("Bad gateway");
+        expect(body.message).toMatch(/redirect/i);
+        expect(text).not.toContain("login.example.com");
+        expect(text).not.toContain(SECRET);
+      },
+    );
   });
 
   describe("method", () => {

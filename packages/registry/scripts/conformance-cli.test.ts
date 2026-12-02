@@ -20,8 +20,10 @@ import {
   parseArgs,
   parseHeader,
   readAuthHint,
+  redact,
   resolveDataUrl,
   runConformanceCli,
+  unexpectedErrorMessage,
   withHeaders,
   type CliReport,
 } from "./conformance-cli";
@@ -83,6 +85,17 @@ describe("parseArgs", () => {
     });
   });
 
+  it("never echoes what follows `=` in an unknown option", () => {
+    const parsed = parseArgs([
+      url,
+      `--headers=Authorization: Bearer ${SECRET}`,
+    ]);
+    expect(parsed).toEqual({
+      kind: "error",
+      message: "unknown option --headers",
+    });
+  });
+
   it("returns help for -h and --help", () => {
     expect(parseArgs(["--help"])).toEqual({ kind: "help" });
     expect(parseArgs([url, "-h"])).toEqual({ kind: "help" });
@@ -96,6 +109,9 @@ describe("parseArgs", () => {
     [[url, "--header"], "--header needs a value"],
     [[url, "--data-url"], "--data-url needs a value"],
     [[url, "--data-url", "ftp://x"], "--data-url must be"],
+    // Threw from `new URL` instead of being a usage error.
+    [[url, "--data-url", "http://[bad"], "--data-url must be"],
+    [[url, "--data-url=http://"], "--data-url must be"],
     [[url, "--verbose"], "unknown option --verbose"],
     [[url, "--header", "nocolon"], "Name: value"],
   ])("rejects %j", (argv, message) => {
@@ -174,6 +190,50 @@ describe("createAutoParser", () => {
     );
     expect(parsed).toEqual({ data: [{ date }], meta: {} });
     expect(parser.encoding()).toBe("superjson");
+  });
+
+  it("unwraps the JSON string the bundled routes send", async () => {
+    // `Response.json(SuperJSON.stringify(payload))`, as in the example routes:
+    // `response.json()` yields a string, and only `superjsonParser` reads it.
+    const parser = createAutoParser();
+    const date = new Date("2026-01-01T00:00:00.000Z");
+    const parsed = await parser.parse(
+      Response.json(SuperJSON.stringify({ data: [{ date }], meta: {} })),
+    );
+    expect(parsed).toEqual({ data: [{ date }], meta: {} });
+    expect(parser.encoding()).toBe("superjson");
+  });
+
+  it("leaves a string that is not a SuperJSON envelope as the string", async () => {
+    for (const body of ["not json", JSON.stringify({ data: [], meta: {} })]) {
+      const parser = createAutoParser();
+      expect(await parser.parse(Response.json(body))).toBe(body);
+      expect(parser.encoding()).toBe("json");
+    }
+  });
+});
+
+describe("redaction", () => {
+  const headers = [{ name: "Authorization", value: `Bearer ${SECRET}` }];
+
+  it("blanks every header value out of a message", () => {
+    expect(
+      redact(`bad value "Bearer ${SECRET}" twice Bearer ${SECRET}`, headers),
+    ).toBe('bad value "<hidden>" twice <hidden>');
+  });
+
+  it("prints an unexpected error as one line without header values", () => {
+    const message = unexpectedErrorMessage(
+      new Error(`boom\n  at Bearer ${SECRET}`),
+      ["https://x.dev/schema", "--header", `Authorization: Bearer ${SECRET}`],
+    );
+    expect(message).toBe("conformance: unexpected error: boom at <hidden>");
+    expect(unexpectedErrorMessage("plain")).toBe(
+      "conformance: unexpected error: plain",
+    );
+    expect(unexpectedErrorMessage(new Error(""))).toBe(
+      "conformance: unexpected error",
+    );
   });
 });
 
@@ -394,6 +454,46 @@ beforeAll(async () => {
       case "/superjson":
         return send(200, SuperJSON.serialize(page(url.searchParams)));
 
+      // SuperJSON as the bundled routes really send it: a JSON string.
+      case "/superjson-string/schema":
+        return send(200, goodManifest);
+      case "/superjson-string":
+        return send(200, SuperJSON.stringify(page(url.searchParams)));
+
+      // Declares `totalRowCount`, never sends it.
+      case "/nocounts/schema":
+        return send(200, goodManifest);
+      case "/nocounts": {
+        const body = page(url.searchParams);
+        const { totalRowCount: _, ...meta } = body.meta;
+        return send(200, { ...body, meta });
+      }
+
+      // A first page with a cursor, then `null`.
+      case "/nullpage/schema":
+        return send(200, goodManifest);
+      case "/nullpage":
+        return send(
+          200,
+          url.searchParams.has("cursor") ? null : page(url.searchParams),
+        );
+
+      // The manifest itself is behind a bearer token.
+      case "/private/schema":
+        res.writeHead(401, {
+          "content-type": "application/json",
+          "www-authenticate": 'Bearer realm="orders"',
+        });
+        return res.end(JSON.stringify({ error: "unauthorized" }));
+
+      // Never answers: the manifest, or the rows behind a good manifest.
+      case "/hang/schema":
+        return;
+      case "/slow-rows/schema":
+        return send(200, goodManifest);
+      case "/slow-rows":
+        return;
+
       // Claims facets it does not send, ignores `size` and `cursor`.
       case "/bad/schema":
         return send(200, goodManifest);
@@ -429,6 +529,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // The /hang routes leave sockets open; close them so `close` can finish.
+  server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
@@ -464,6 +566,150 @@ describe("main: end to end", () => {
     });
     expect(report.ok, formatHuman(report)).toBe(true);
     expect(report.encoding).toBe("superjson");
+  });
+
+  it("passes the SuperJSON string the bundled routes send", async () => {
+    const report = await runConformanceCli({
+      manifestUrl: `${origin}/superjson-string/schema`,
+      headers: [],
+      json: false,
+    });
+    expect(report.ok, formatHuman(report)).toBe(true);
+    expect(report.encoding).toBe("superjson");
+  });
+
+  it("fails an endpoint that omits a row count its manifest declares", async () => {
+    const report = await runConformanceCli({
+      manifestUrl: `${origin}/nocounts/schema`,
+      headers: [],
+      json: false,
+    });
+    expect(report.exitCode).toBe(EXIT.failed);
+    expect(report.checks.find((c) => c.id === "row-counts")).toMatchObject({
+      status: "fail",
+      detail: "declared but not sent as a number: meta.totalRowCount",
+    });
+  });
+
+  it("fails a second page of `null` as a check, not a throw", async () => {
+    const report = await runConformanceCli({
+      manifestUrl: `${origin}/nullpage/schema`,
+      headers: [],
+      json: false,
+    });
+    expect(report.exitCode).toBe(EXIT.failed);
+    expect(statusOf(report, "paging")).toBe("fail");
+    expect(statusOf(report, "unknown-param")).toBe("pass");
+  });
+
+  it("turns anything the suite throws into a failed report", async () => {
+    // A body whose fields throw when read gets past the parser (it only asks
+    // `in` and reads keys) and into the suite's own code.
+    const hostile = new Proxy(
+      {},
+      {
+        has: () => false,
+        ownKeys: () => [],
+        get: (_, key) => {
+          // Promise resolution looks for `then`; let that through.
+          if (key === "then") return undefined;
+          throw new Error(`hostile body ${SECRET}`);
+        },
+      },
+    );
+    const doFetch = (async (input: RequestInfo | URL) =>
+      String(input).endsWith("/schema")
+        ? Response.json(goodManifest)
+        : ({
+            ok: true,
+            status: 200,
+            json: async () => hostile,
+          } as unknown as Response)) as typeof fetch;
+
+    const report = await runConformanceCli(
+      {
+        manifestUrl: `${origin}/good/schema`,
+        headers: [{ name: "X-Key", value: SECRET }],
+        json: false,
+      },
+      doFetch,
+    );
+    expect(report.exitCode).toBe(EXIT.failed);
+    expect(report.checks.at(-1)).toMatchObject({
+      id: "suite",
+      status: "fail",
+      detail: "the suite threw: hostile body <hidden>",
+    });
+    expect(formatJson(report)).not.toContain(SECRET);
+  });
+
+  it("blanks header values out of a failed request's message", async () => {
+    const doFetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/schema")) return Response.json(goodManifest);
+      throw new Error(`proxy refused X-Key=${SECRET}`);
+    }) as typeof fetch;
+    const report = await runConformanceCli(
+      {
+        manifestUrl: `${origin}/good/schema`,
+        headers: [{ name: "X-Key", value: SECRET }],
+        json: false,
+      },
+      doFetch,
+    );
+    expect(report.checks.find((c) => c.id === "responds")?.detail).toBe(
+      "proxy refused X-Key=<hidden>",
+    );
+    expect(formatJson(report)).not.toContain(SECRET);
+  });
+
+  it("times out a manifest that never answers, as a failed check", async () => {
+    const report = await runConformanceCli({
+      manifestUrl: `${origin}/hang/schema`,
+      headers: [],
+      json: false,
+      timeoutMs: 200,
+    });
+    expect(report.exitCode).toBe(EXIT.failed);
+    expect(report.checks).toEqual([
+      {
+        id: "manifest",
+        description: "returns the manifest as JSON",
+        status: "fail",
+        detail: "no response within 0.2s",
+      },
+    ]);
+  });
+
+  it("times out row requests that never answer, as a failed check", async () => {
+    const report = await runConformanceCli({
+      manifestUrl: `${origin}/slow-rows/schema`,
+      headers: [],
+      json: false,
+      timeoutMs: 200,
+    });
+    expect(report.exitCode).toBe(EXIT.failed);
+    expect(report.checks.find((c) => c.id === "responds")).toMatchObject({
+      status: "fail",
+      detail: "no response within 0.2s",
+    });
+  });
+
+  it("reports a 401 manifest with a Bearer challenge as needing a token", async () => {
+    const { code, out } = await run([`${origin}/private/schema`]);
+    expect(code).toBe(EXIT.failed);
+    expect(out).toContain(
+      'FAIL  manifest: returns the manifest as JSON — endpoint requires credentials; pass --header (this endpoint expects --header "Authorization: Bearer <token>") (got 401)',
+    );
+    // Nothing past the manifest is probed without it.
+    expect(out).not.toContain("responds");
+
+    const sent = await run([
+      `${origin}/private/schema`,
+      "--header",
+      `Authorization: Bearer ${SECRET}`,
+    ]);
+    expect(sent.out).toContain("sent Authorization but got 401");
+    expect(sent.out).not.toContain(SECRET);
   });
 
   it("fails a non-conforming endpoint with exit 1 and says why", async () => {

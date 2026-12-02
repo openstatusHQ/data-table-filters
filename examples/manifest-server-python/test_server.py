@@ -151,6 +151,13 @@ class ResponseShapeTest(ServerCase):
         self.assertEqual(len(self.list(size=10_000)["data"]), server.MAX_SIZE)
         self.assertEqual(len(self.list(size="abc")["data"]), server.DEFAULT_SIZE)
 
+    def test_malformed_size_is_a_page_not_a_dropped_connection(self) -> None:
+        # "--1" got past `lstrip("-")` and made `int` raise; "²" passes
+        # `isdigit` and does too.
+        for raw in ("--1", "-", "²", "1-", "+-1"):
+            self.assertEqual(len(self.list(size=raw)["data"]), server.DEFAULT_SIZE, raw)
+        self.assertEqual(len(self.list(size="-1")["data"]), 1)
+
     def test_unknown_and_view_state_params_are_ignored(self) -> None:
         baseline = self.list(size=5)
         for params in (
@@ -254,6 +261,28 @@ class FilterTest(ServerCase):
         for params in ({"status": ""}, {"amount": "abc"}, {"created_at": "yesterday"}, {"express": "maybe"}):
             self.assertEqual(self.list(**params)["meta"]["filterRowCount"], server.SEED_ROWS, params)
 
+    def test_out_of_range_epoch_is_ignored_not_a_crash(self) -> None:
+        huge = "9" * 30
+        for value in (
+            huge,  # overflowed `datetime.fromtimestamp`
+            "99999999999999999",  # past year 9999
+            f"{huge}-{huge}",  # overflowed SQLite's INTEGER
+            "²²²²²²²²²²²²²",  # `isdigit` but not `int`-able
+        ):
+            self.assertEqual(
+                self.list(created_at=value)["meta"]["filterRowCount"], server.SEED_ROWS, value
+            )
+        # A huge bound beside a real one leaves the real one as a single day.
+        day = ms("2026-11-01T12:00:00Z")
+        self.assertEqual(
+            self.list(created_at=f"{day}-{huge}")["meta"]["filterRowCount"],
+            self.list(created_at=str(day))["meta"]["filterRowCount"],
+        )
+        self.assertEqual(
+            server._as_epoch_ms(str(server.UNIX_MS_MAX)), server.UNIX_MS_MAX
+        )
+        self.assertIsNone(server._as_epoch_ms(str(server.UNIX_MS_MAX + 1)))
+
 
 class SortTest(ServerCase):
     def test_default_sort_is_created_at_desc(self) -> None:
@@ -308,6 +337,15 @@ class PaginationTest(ServerCase):
         status, _, body = self.request("/api/orders", {"cursor": cursor, "sort": "customer.asc"})
         self.assertEqual(status, 400, body)
 
+    def test_out_of_range_cursor_is_400(self) -> None:
+        for cursor in ("9" * 30, str(server.UNIX_MS_MAX + 1), "²"):
+            status, _, body = self.request("/api/orders", {"cursor": cursor})
+            self.assertEqual(status, 400, (cursor, body))
+        # A keyset cursor whose value does not fit SQLite's 64-bit INTEGER.
+        huge = server.encode_cursor("amount", False, 2**70, "ord_00001")
+        status, _, body = self.request("/api/orders", {"cursor": huge, "sort": "amount.asc"})
+        self.assertEqual(status, 400, body)
+
     def test_direction_prev_is_refused(self) -> None:
         self.assertEqual(self.request("/api/orders", {"cursor": "1", "direction": "prev"})[0], 400)
 
@@ -340,6 +378,26 @@ class PaginationTest(ServerCase):
         page = self.list(size=1, cursor=stamp + 1, direction="next")
         self.assertEqual(len(page["data"]), count)
         self.assertEqual({ms(r["created_at"]) for r in page["data"]}, {stamp})
+
+
+class UnexpectedErrorTest(ServerCase):
+    def test_unexpected_exception_is_a_500_json_body(self) -> None:
+        store = self.srv.store
+        original = store.list
+
+        def boom(query: dict[str, str]) -> dict[str, Any]:
+            raise RuntimeError("secret internals")
+
+        store.list = boom  # type: ignore[method-assign]
+        try:
+            status, headers, body = self.request("/api/orders")
+        finally:
+            store.list = original  # type: ignore[method-assign]
+        self.assertEqual(status, 500)
+        self.assertEqual(body, {"error": "internal server error"})
+        self.assertEqual(headers["Content-Type"], "application/json")
+        # The connection survives and the next request is served.
+        self.assertEqual(self.request("/api/orders", {"size": 1})[0], 200)
 
 
 class FacetTest(ServerCase):

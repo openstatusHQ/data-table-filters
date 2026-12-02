@@ -146,16 +146,18 @@ import { createTableMCPHandlerFromManifest } from "@/lib/mcp";
 const handler = createTableMCPHandlerFromManifest({
   name: "orders",
   manifestUrl: "https://api.example.com/orders/schema",
-  // dataUrl defaults to manifestUrl minus a trailing /schema
+  // dataUrl defaults to manifestUrl minus a trailing /schema (path only; query kept)
   headers: () => ({ "x-api-key": process.env.ORDERS_API_KEY ?? "" }),
+  authorize: async () => !!(await getSession()), // your own session check
   // manifestTtlMs: 300_000 (default; 0 = no cache)
 });
 
 export { handler as POST, handler as GET, handler as DELETE };
 ```
 
-- `headers` go upstream only; never into tool results, errors or logs. Upstream 401/403 → "The upstream … endpoint rejected the credentials (HTTP 401)".
-- Capabilities gate the tool: `format: "metadata"` only with `facets` (limited to `facetedColumns`), `total`/`totalRowCount` only when declared, `sort` only over sortable columns. `cursor` takes the previous result's `nextCursor`.
+- **Without `authorize`, the route is open: anyone who can reach it reads the upstream table with the server's credentials.** `authorize: (request) => boolean | Response | Promise<boolean | Response>` runs before anything else; `false` → 401 JSON, a `Response` is returned as-is.
+- `headers` (`HeadersInit | (() => HeadersInit | Promise<HeadersInit>)`) go upstream only; never into tool results, errors or logs. Every error message is a fixed string (no URL, header value or upstream body). Upstream 401/403 → "The upstream … endpoint rejected the credentials (HTTP 401). Check the headers configured for this MCP server."
+- Capabilities gate the tool: `format: "metadata"` only with `facets` (limited to `facetedColumns`), `total`/`totalRowCount` only when declared, `sort` only over sortable columns. `cursor` takes the previous result's `nextCursor` (string or number). The manifest's `defaults.sort` / `defaults.size` are sent when the call omits them.
 - A manifest that cannot be loaded is a JSON-RPC error (HTTP 502); it is not cached.
 
 ## Config
@@ -172,7 +174,7 @@ export { handler as POST, handler as GET, handler as DELETE };
 | Parameter | Type    | Default  | Description                                           |
 | --------- | ------- | -------- | ----------------------------------------------------- |
 | `filters` | object? | `{}`     | Auto-generated from BYOS schema (includes pagination) |
-| `format`  | enum    | `"json"` | `"json"` or `"stats"`                                 |
+| `format`  | enum    | `"json"` | `"json"` or `"metadata"`                              |
 
 Pagination is handled via filter fields: `cursor` (Unix ms timestamp), `size` (rows per page, default 40), `direction` (`"prev"` or `"next"`). Sorting via `sort` (e.g. `{ id: "latency", desc: true }`).
 
@@ -197,7 +199,7 @@ All filter fields are optional. Timestamps are deserialized from Unix ms to `Dat
 { "rows": [...], "total": 1234 }
 ```
 
-**stats** (facets only, no rows):
+**metadata** (facets only, no rows):
 
 ```json
 {

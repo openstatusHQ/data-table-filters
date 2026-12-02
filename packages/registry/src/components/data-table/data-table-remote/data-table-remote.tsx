@@ -9,6 +9,7 @@ import { useTableManifest } from "@dtf/registry/hooks/use-table-manifest";
 import type { UseTableManifestOptions } from "@dtf/registry/hooks/use-table-manifest";
 import {
   applyFacets,
+  autoParser,
   createDataTableQueryOptions,
   DataTableAuthError,
   getFacetedMinMaxValues,
@@ -47,7 +48,6 @@ import {
   useInfiniteQuery,
   useQueryClient,
   type FetchPreviousPageOptions,
-  type QueryClient,
 } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import * as React from "react";
@@ -81,7 +81,14 @@ export type DataTableRemoteProps = {
   manifestEndpoint: string;
   /** `GET`s rows. Defaults to `manifestEndpoint` with `/schema` stripped. */
   dataEndpoint?: string;
-  /** Base URL, headers, credentials, response parsing. */
+  /**
+   * Base URL, headers, credentials, response parsing.
+   *
+   * Without `parseResponse`, the body is read by `autoParser` over the
+   * manifest's schema: a SuperJSON body (this library's handlers) and plain
+   * JSON with ISO or epoch timestamps (any other endpoint) both work, and
+   * timestamp columns come back as `Date`. A `parseResponse` given here wins.
+   */
   transport?: Transport<RemoteRow[], unknown>;
   /** Defaults to a bidirectional timestamp cursor. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -312,9 +319,13 @@ export function toColumnFilters(
  * A developer-facing sentence for a 401/403 from the manifest or data endpoint,
  * or `null` for any other error.
  *
- * The scheme comes from the manifest's `auth` when it is known, then from the
- * response's `WWW-Authenticate`. A generic "failed to fetch" here sent people
- * looking for a network bug when the table simply had no token.
+ * A 401 means the credentials were missing or invalid, so the message says
+ * which ones the endpoint wants: from the manifest's `auth` when it is known,
+ * then from the response's `WWW-Authenticate`. A 403 means they were
+ * understood and refused, so telling that user to add a token would send them
+ * the wrong way; the message points at permissions instead. A generic "failed
+ * to fetch" here sent people looking for a network bug when the table simply
+ * had no token.
  */
 export function describeAuthFailure(
   error: unknown,
@@ -325,6 +336,13 @@ export function describeAuthFailure(
     !(error instanceof DataTableAuthError)
   ) {
     return null;
+  }
+  if (error.status === 403) {
+    return (
+      `Access to this table was refused: ${error.url} answered 403. ` +
+      "The request's credentials were understood but do not grant access to it; " +
+      "check the permissions of the account or token it was sent with."
+    );
   }
   const expected =
     auth?.type === "bearer"
@@ -356,17 +374,59 @@ function defaultErrorSlot(
 }
 
 /**
- * The host's retry policy, minus auth failures: the same request without
- * credentials gets the same 401, so retrying only delays the message.
+ * The transport the remote table fetches rows with: the host's, with
+ * `autoParser` over the manifest's schema as the response parser unless the
+ * host gave one.
+ *
+ * `createDataTableQueryOptions` defaults to `superjsonParser`, which only reads
+ * this library's own handlers; a plain-JSON endpoint (the Python reference
+ * server, or any API that never heard of SuperJSON) failed with "Could not
+ * parse the response" until the host configured a parser by hand. The remote
+ * table has the schema, so it can read either encoding and revive timestamp
+ * columns without being told which one it is talking to.
  */
-export function withoutAuthRetry(
-  queryClient: Pick<QueryClient, "getDefaultOptions">,
-) {
-  const base = queryClient.getDefaultOptions().queries?.retry ?? 3;
-  return (failureCount: number, error: Error): boolean => {
-    if (error instanceof DataTableAuthError) return false;
-    if (typeof base === "function") return base(failureCount, error);
-    return typeof base === "number" ? failureCount < base : base;
+export function withRemoteParser(
+  transport: Transport<RemoteRow[], unknown> | undefined,
+  schema: SchemaJSON,
+): Transport<RemoteRow[], unknown> {
+  if (transport?.parseResponse) return transport;
+  return {
+    ...transport,
+    parseResponse: autoParser<RemoteRow[], unknown>(schema),
+  };
+}
+
+/**
+ * The manifest's `defaults.sort` and `defaults.size`, filled into the request
+ * where the search state leaves them unset.
+ *
+ * The table already renders the default sort when the URL has none; without
+ * this the rows were fetched unsorted (and at the endpoint's own page size), so
+ * the header arrow and the order on screen disagreed. An explicit `sort` in
+ * the URL wins, and clearing it falls back to the default — the same rule the
+ * rendered sort follows.
+ *
+ * `size` is only filled with `fillSize` — when the table pages with its
+ * default timestamp cursor, which has no page size of its own. A host-supplied
+ * strategy may own `size`: `offsetPagination` sends its own and reads a page
+ * shorter than it as the last one, so a smaller manifest size sent in its
+ * place would end the list after the first page.
+ */
+export function withManifestDefaults(
+  search: Record<string, unknown>,
+  defaults: TableManifest["defaults"],
+  { fillSize = true }: { fillSize?: boolean } = {},
+): Record<string, unknown> {
+  const sort = defaults?.sort;
+  const size = fillSize ? defaults?.size : undefined;
+  const addSort = sort && (search.sort === null || search.sort === undefined);
+  const addSize =
+    size !== undefined && (search.size === null || search.size === undefined);
+  if (!addSort && !addSize) return search;
+  return {
+    ...search,
+    ...(addSort ? { sort } : {}),
+    ...(addSize ? { size } : {}),
   };
 }
 
@@ -388,7 +448,11 @@ export function DataTableRemote({
       <>
         {errorSlot
           ? errorSlot(query.error)
-          : defaultErrorSlot(query.error, initialManifest?.auth)}
+          : // A revalidation that fails still has the last manifest it read.
+            defaultErrorSlot(
+              query.error,
+              query.data?.auth ?? initialManifest?.auth,
+            )}
       </>
     );
   }
@@ -491,6 +555,11 @@ function RemoteTable({
     [definition, backwardPagination],
   );
 
+  const effectiveTransport = React.useMemo(
+    () => withRemoteParser(transport, manifest.schema),
+    [transport, manifest.schema],
+  );
+
   const derivedSerializer = React.useMemo(
     () => createRemoteSearchParamsSerializer(filterSchema.definition),
     [filterSchema],
@@ -505,7 +574,7 @@ function RemoteTable({
         queryKeyPrefix: tableId,
         apiEndpoint: dataEndpoint ?? defaultDataEndpoint(manifestEndpoint),
         searchParamsSerializer: serializer,
-        ...(transport ? { transport } : {}),
+        transport: effectiveTransport,
         ...(pagination ? { pagination } : {}),
       }),
     [
@@ -513,7 +582,7 @@ function RemoteTable({
       dataEndpoint,
       manifestEndpoint,
       serializer,
-      transport,
+      effectiveTransport,
       pagination,
     ],
   );
@@ -528,6 +597,7 @@ function RemoteTable({
         defaultColumnVisibility={defaultColumnVisibility}
         filterSchema={filterSchema.definition}
         queryOptions={queryOptions}
+        hasCustomPagination={pagination !== undefined}
         tableId={tableId}
         {...slots}
       />
@@ -545,6 +615,8 @@ type RemoteTableQueryProps = RemoteSlots & {
   queryOptions: ReturnType<
     typeof createDataTableQueryOptions<RemoteRow[], unknown>
   >;
+  /** A host-supplied pagination strategy, which may own `size`. */
+  hasCustomPagination: boolean;
   tableId: string;
   className?: string;
   errorSlot?: (error: Error) => React.ReactNode;
@@ -558,6 +630,7 @@ function RemoteTableQuery({
   defaultColumnVisibility,
   filterSchema,
   queryOptions,
+  hasCustomPagination,
   tableId,
   commandSlot,
   toolbarActions,
@@ -571,10 +644,15 @@ function RemoteTableQuery({
   const { capabilities } = manifest;
 
   const queryClient = useQueryClient();
-  const retry = React.useMemo(
-    () => withoutAuthRetry(queryClient),
-    [queryClient],
+  const requestSearch = React.useMemo(
+    () =>
+      withManifestDefaults(search, manifest.defaults, {
+        fillSize: !hasCustomPagination,
+      }),
+    [search, manifest.defaults, hasCustomPagination],
   );
+  // Auth failures are not retried: `createDataTableQueryOptions` layers that
+  // on top of the client's retry default.
   const {
     data,
     error,
@@ -583,13 +661,13 @@ function RemoteTableQuery({
     fetchNextPage,
     hasNextPage,
     fetchPreviousPage,
-  } = useInfiniteQuery({ ...queryOptions(search), retry });
+  } = useInfiniteQuery(queryOptions(requestSearch));
 
   // Not the bare `refetch`: after live mode has prepended pages that restarts
   // from a "prev" cursor and wipes the list.
   const refresh = React.useCallback(
-    () => refreshDataTableQuery(queryClient, queryOptions(search)),
-    [queryClient, queryOptions, search],
+    () => refreshDataTableQuery(queryClient, queryOptions(requestSearch)),
+    [queryClient, queryOptions, requestSearch],
   );
 
   const flatData = React.useMemo(

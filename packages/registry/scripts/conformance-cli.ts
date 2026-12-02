@@ -1,5 +1,7 @@
 import SuperJSON from "superjson";
 import {
+  DEFAULT_CONFORMANCE_TIMEOUT_MS,
+  describeRequestError,
   runEndpointConformance,
   type ConformanceCheck,
   type ConformanceReport,
@@ -44,6 +46,11 @@ export type CliOptions = {
   dataUrl?: string;
   headers: Header[];
   json: boolean;
+  /**
+   * Per-request timeout, manifest included. Not a flag: the default is
+   * generous, and tests shorten it.
+   */
+  timeoutMs?: number;
 };
 
 export type ParsedArgs =
@@ -74,6 +81,15 @@ export function parseHeader(raw: string): Header | { error: string } {
     return { error: `--header ${name} has an empty value` };
   }
   return { name, value };
+}
+
+/** `new URL(value, base).href`, or `""` when `value` is not a URL at all. */
+function resolveOrEmpty(value: string, base: string): string {
+  try {
+    return new URL(value, base).href;
+  } catch {
+    return "";
+  }
 }
 
 function isHttpUrl(value: string): boolean {
@@ -123,7 +139,9 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     }
 
     if (arg.startsWith("-")) {
-      return { kind: "error", message: `unknown option ${arg}` };
+      // The flag name only: a mistyped `--headers=Authorization: Bearer …`
+      // must not print the token to stderr and into CI logs.
+      return { kind: "error", message: `unknown option ${arg.split("=")[0]}` };
     }
     positionals.push(arg);
   }
@@ -144,7 +162,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       message: `<manifest-url> must be an absolute http(s) URL`,
     };
   }
-  if (dataUrl !== undefined && !isHttpUrl(new URL(dataUrl, manifestUrl).href)) {
+  if (
+    dataUrl !== undefined &&
+    !isHttpUrl(resolveOrEmpty(dataUrl, manifestUrl))
+  ) {
     return { kind: "error", message: "--data-url must be an http(s) URL" };
   }
 
@@ -184,6 +205,39 @@ export function withHeaders(
   };
 }
 
+/**
+ * An error message with every header value blanked out. A thrown error is
+ * printed verbatim, and nothing guarantees its text does not quote a header.
+ */
+export function redact(text: string, headers: readonly Header[]): string {
+  let out = text;
+  for (const { value } of headers) out = out.split(value).join("<hidden>");
+  return out;
+}
+
+function errorText(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/**
+ * The one line the entry file prints when `main` itself rejects. Headers are
+ * re-read from argv only to blank their values out of the message.
+ */
+export function unexpectedErrorMessage(
+  cause: unknown,
+  argv: readonly string[] = [],
+): string {
+  let headers: Header[] = [];
+  try {
+    const parsed = parseArgs(argv);
+    if (parsed.kind === "run") headers = parsed.options.headers;
+  } catch {
+    // Nothing to redact against; the message below is still one line.
+  }
+  const text = redact(errorText(cause), headers).replace(/\s+/g, " ").trim();
+  return `conformance: unexpected error${text ? `: ${text}` : ""}`;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -203,9 +257,16 @@ export function isSuperJsonEnvelope(
 }
 
 /**
- * Accepts either encoding, and remembers which one it saw. Plain JSON is the
- * common case for a server not written in TypeScript; the bundled handlers
- * send SuperJSON.
+ * Accepts every encoding in use, and remembers which one it saw:
+ *
+ * 1. `Response.json(SuperJSON.stringify(payload))` — the bundled routes. The
+ *    body is a JSON *string* holding the envelope, and it is the only form
+ *    `superjsonParser` (the `DataTableRemote` default) reads.
+ * 2. `Response.json(SuperJSON.serialize(payload))` — the envelope as an object.
+ * 3. Plain JSON — the common case for a server not written in TypeScript.
+ *
+ * A string that is not a SuperJSON envelope is returned as the string, so the
+ * shape check fails on it rather than this guessing what it meant.
  */
 export function createAutoParser(): {
   parse: (response: Response) => Promise<unknown>;
@@ -215,9 +276,17 @@ export function createAutoParser(): {
   return {
     parse: async (response) => {
       const body: unknown = await response.json();
-      if (isSuperJsonEnvelope(body)) {
+      let envelope: unknown = body;
+      if (typeof body === "string") {
+        try {
+          envelope = JSON.parse(body) as unknown;
+        } catch {
+          envelope = undefined;
+        }
+      }
+      if (isSuperJsonEnvelope(envelope)) {
         seen = "superjson";
-        return SuperJSON.deserialize(body);
+        return SuperJSON.deserialize(envelope);
       }
       seen ??= "json";
       return body;
@@ -361,6 +430,7 @@ export async function runConformanceCli(
 ): Promise<CliReport> {
   const dataUrl = resolveDataUrl(options.manifestUrl, options.dataUrl);
   const send = withHeaders(doFetch, options.headers);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CONFORMANCE_TIMEOUT_MS;
   const manifestWarnings: string[] = [];
   const base = {
     manifestUrl: options.manifestUrl,
@@ -374,8 +444,11 @@ export async function runConformanceCli(
 
   let raw: unknown;
   try {
+    // Covers the body too: `response.json()` below reads through the same
+    // aborting stream.
     const response = await send(options.manifestUrl, {
       headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
       const detail = isAuthStatus(response.status)
@@ -390,7 +463,10 @@ export async function runConformanceCli(
     }
     raw = await response.json();
   } catch (cause) {
-    const detail = cause instanceof Error ? cause.message : String(cause);
+    const detail = redact(
+      describeRequestError(cause, timeoutMs),
+      options.headers,
+    );
     checks.push(check("manifest", MANIFEST_FETCH, "fail", detail));
     return finish(base, checks);
   }
@@ -420,12 +496,29 @@ export async function runConformanceCli(
   // ── Endpoint ─────────────────────────────────────────────────────────────
 
   const parser = createAutoParser();
-  const report = await runEndpointConformance({
-    url: dataUrl,
-    manifest,
-    fetch: send,
-    parse: parser.parse,
-  });
+  let report: ConformanceReport;
+  try {
+    report = await runEndpointConformance({
+      url: dataUrl,
+      manifest,
+      fetch: send,
+      parse: parser.parse,
+      timeoutMs,
+    });
+  } catch (cause) {
+    // The suite promises not to throw; this keeps that promise for whatever
+    // it did not foresee, so the CLI still prints a report and exits 1.
+    const detail = redact(errorText(cause), options.headers);
+    return finish(base, [
+      ...checks,
+      check(
+        "suite",
+        "the endpoint checks run to completion",
+        "fail",
+        `the suite threw: ${detail}`,
+      ),
+    ]);
+  }
   const explained = explainAuthFailures(
     report,
     readAuthHint(raw),
@@ -435,7 +528,10 @@ export async function runConformanceCli(
 
   return finish({ ...base, ...(encoding ? { encoding } : {}) }, [
     ...checks,
-    ...explained.checks,
+    // A failed request's detail is its error message, verbatim.
+    ...explained.checks.map((c) =>
+      c.detail ? { ...c, detail: redact(c.detail, options.headers) } : c,
+    ),
   ]);
 }
 

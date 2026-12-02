@@ -45,11 +45,16 @@ export class DataTableFetchError extends Error {
 }
 
 /**
- * A 401 or 403: the endpoint needs credentials the request did not carry.
+ * A 401 or 403: the endpoint refused the request on account of its credentials.
  *
- * Still a {@link DataTableFetchError}, so existing handling keeps working, but
- * distinct so a caller can say "this table needs credentials" instead of
- * "the request failed".
+ * The two are different failures, and `status` says which: a 401 means the
+ * credentials were missing or not valid, a 403 that they were understood and
+ * do not grant access. Still a {@link DataTableFetchError}, so existing
+ * handling keeps working, but distinct so a caller can say "this table needs
+ * credentials" instead of "the request failed".
+ *
+ * Never retried by the options `createDataTableQueryOptions` builds: the same
+ * request with the same credentials gets the same answer.
  */
 export class DataTableAuthError extends DataTableFetchError {
   /** The first scheme in `WWW-Authenticate` (`"Bearer"`), when one was sent. */
@@ -79,6 +84,18 @@ export function authSchemeFromHeader(
   if (!header) return undefined;
   const scheme = header.trim().split(/[\s,]/, 1)[0] ?? "";
   return /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,50}$/.test(scheme) ? scheme : undefined;
+}
+
+/** The error message for a 401/403, worded for which of the two it was. */
+export function authFailureMessage(
+  url: string,
+  status: number,
+  statusText = "",
+): string {
+  const code = `${status} ${statusText}`.trim();
+  return status === 403
+    ? `Request to ${url} was refused (${code}): the credentials were understood but do not grant access`
+    : `Request to ${url} needs credentials (${code}): none were sent, or they were not valid`;
 }
 
 // ── Response parsing ────────────────────────────────────────────────────────
@@ -274,6 +291,68 @@ export function schemaJsonParser<TData, TMeta>(
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Turn whatever a list endpoint sent into the payload, whichever of the three
+ * encodings in use it is:
+ *
+ * 1. `Response.json(SuperJSON.stringify(payload))` — this library's own
+ *    handlers. The body is a JSON *string* holding the SuperJSON envelope.
+ * 2. `Response.json(SuperJSON.serialize(payload))` — the envelope as an
+ *    object: `{ json, meta }`, and no `data` key of its own.
+ * 3. Ordinary JSON — any endpoint that never heard of SuperJSON.
+ *
+ * Whichever it was, timestamp columns that are still ISO strings or epoch
+ * numbers afterwards are revived to `Date`: an endpoint may wrap its payload
+ * in SuperJSON and still send its dates as strings. A body of none of these
+ * shapes is passed through for the contract check to report.
+ */
+export function reviveListPayload<TData, TMeta>(
+  body: unknown,
+  timestampColumns: readonly string[],
+): InfiniteQueryResponse<TData, TMeta> {
+  let payload: unknown;
+  if (typeof body === "string") {
+    payload = SuperJSON.parse(body);
+  } else if (isRecord(body) && "json" in body && !("data" in body)) {
+    payload = SuperJSON.deserialize(
+      body as unknown as Parameters<typeof SuperJSON.deserialize>[0],
+    );
+  } else {
+    payload = body;
+  }
+  if (
+    timestampColumns.length > 0 &&
+    isRecord(payload) &&
+    Array.isArray(payload.data)
+  ) {
+    for (const row of payload.data) {
+      coerceRowTimestamps(row, [...timestampColumns]);
+    }
+  }
+  return payload as InfiniteQueryResponse<TData, TMeta>;
+}
+
+/**
+ * A parser that works out the encoding itself — SuperJSON or plain JSON — and
+ * revives timestamp columns from the schema. See {@link reviveListPayload}.
+ *
+ * This is what `DataTableRemote` uses when no `parseResponse` is given: a
+ * table pointed at an endpoint it did not write cannot know ahead of time
+ * which encoding that endpoint speaks, and the manifest already says which
+ * columns are timestamps.
+ */
+export function autoParser<TData, TMeta>(
+  schema: TimestampKeySource,
+): ResponseParser<TData, TMeta> {
+  const keys = timestampKeys(schema);
+  return async (response) =>
+    reviveListPayload<TData, TMeta>(await response.json(), keys);
+}
+
 // ── Transport ───────────────────────────────────────────────────────────────
 
 export type Transport<TData = unknown, TMeta = unknown> = {
@@ -296,7 +375,12 @@ export type Transport<TData = unknown, TMeta = unknown> = {
   credentials?: RequestCredentials;
   /** Swappable `fetch`, for tests and for runtimes that wrap it. */
   fetch?: typeof fetch;
-  /** How to turn a `Response` into the payload. Defaults to {@link superjsonParser}. */
+  /**
+   * How to turn a `Response` into the payload. Defaults to
+   * {@link superjsonParser} in `createDataTableQueryOptions`; `DataTableRemote`
+   * defaults to {@link autoParser} over the manifest's schema instead, which
+   * reads SuperJSON and plain JSON alike.
+   */
   parseResponse?: ResponseParser<TData, TMeta>;
 };
 
@@ -339,8 +423,7 @@ export async function transportFetch<TData, TMeta>(
 
   if (response.status === 401 || response.status === 403) {
     throw new DataTableAuthError({
-      message:
-        `Request to ${url} needs credentials: ${response.status} ${response.statusText}`.trim(),
+      message: authFailureMessage(url, response.status, response.statusText),
       status: response.status,
       url,
       body: await readBodySnippet(response),

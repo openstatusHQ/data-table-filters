@@ -28,32 +28,23 @@ preflights, so a table on another origin can call them.
 
 ## Point the table at it
 
-The rows are plain JSON rather than SuperJSON, so the transport needs a parser.
-`schemaJsonParser` also turns the ISO `created_at` strings back into `Date`s.
+The rows are plain JSON rather than SuperJSON. `DataTableRemote` detects that on
+its own and turns the ISO `created_at` strings back into `Date`s from the
+manifest's schema, so no parser is needed.
 
 ```tsx
 "use client";
 
 import { DataTableRemote } from "@/components/data-table/data-table-remote";
-import {
-  opaqueCursorPagination,
-  schemaJsonParser,
-  type Transport,
-} from "@/lib/data-table";
+import { opaqueCursorPagination } from "@/lib/data-table";
 
-// Module constants: the table memoizes on both.
-const transport: Transport<Record<string, unknown>[], unknown> = {
-  parseResponse: schemaJsonParser({
-    columns: [{ key: "created_at", kind: "timestamp" }],
-  }),
-};
+// A module constant: the table memoizes on it.
 const pagination = opaqueCursorPagination();
 
 export function Orders() {
   return (
     <DataTableRemote
       manifestEndpoint="http://localhost:8787/api/orders/schema"
-      transport={transport}
       pagination={pagination}
     />
   );
@@ -61,8 +52,8 @@ export function Orders() {
 ```
 
 The data endpoint defaults to the manifest URL with `/schema` removed. Started
-with `--api-key`, both requests need the header: add
-`headers: { Authorization: "Bearer s3cret" }` to `transport`, and pass
+with `--api-key`, both requests need the header: pass a
+module-constant `transport={{ headers: { Authorization: "Bearer s3cret" } }}`, and
 `manifestOptions={{ headers: { Authorization: "Bearer s3cret" } }}`. A key in
 browser code is not a secret, so use this for local testing only.
 
