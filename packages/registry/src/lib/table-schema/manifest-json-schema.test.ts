@@ -26,12 +26,12 @@ import {
  * The schema lives in the docs site's `public/` so it is served at its `$id`.
  */
 const SCHEMA_PATH = new URL(
-  "../../../../../apps/web/public/schema/table-manifest.v1.json",
+  "../../../../../apps/web/public/schema/table-manifest.v0.0.1.json",
   import.meta.url,
 );
 const jsonSchema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8")) as {
   $id: string;
-  properties: { version: { const: number } };
+  properties: { version: { const: string } };
 };
 
 const ajv = new Ajv2020({ allErrors: true, allowUnionTypes: true });
@@ -170,7 +170,7 @@ describe("table manifest JSON Schema", () => {
 
   it("accepts a manifest written by hand with only the required fields", () => {
     const manifest = {
-      version: 1,
+      version: "0.0.1",
       schema: { columns: [{ key: "id", kind: "string", label: "ID" }] },
       primaryKey: "id",
     };
@@ -260,6 +260,7 @@ describe("table manifest JSON Schema", () => {
       ],
     },
     "a non-integer default size": { ...base, defaults: { size: 1.5 } },
+    "the legacy numeric version 1": { ...base, version: 1 },
     "an enum column without enumValues": {
       ...base,
       schema: {

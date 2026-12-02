@@ -80,7 +80,7 @@ class ManifestTest(ServerCase):
         status, headers, manifest = self.request("/api/orders/schema")
         self.assertEqual(status, 200)
         self.assertEqual(headers["Content-Type"], "application/json")
-        self.assertEqual(manifest["version"], 1)
+        self.assertEqual(manifest["version"], "0.0.1")
         self.assertEqual(manifest["schema"]["version"], 1)
         keys = [c["key"] for c in manifest["schema"]["columns"]]
         self.assertEqual(len(keys), len(set(keys)))

@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://data-table.openstatus.dev/schema/table-manifest.v1.json",
-  "title": "Table manifest v1",
+  "$id": "https://data-table.openstatus.dev/schema/table-manifest.v0.0.1.json",
+  "title": "Table manifest v0.0.1",
   "description": "What a data-table endpoint says about itself: the schema, which column identifies a row, what the server can compute, what may be done to a row, and what credentials the data endpoint needs. Clients must ignore fields they do not know; additive optional fields do not change `version`. Some rules cannot be expressed here and are checked by the reference parser (parseTableManifest): column keys are unique, `primaryKey`, `chart.columnKey`, `defaults.sort.id` and `defaults.columnVisibility` keys name columns in `schema`, and action ids are unique.",
   "type": "object",
   "required": ["version", "schema", "primaryKey"],
   "properties": {
     "version": {
-      "description": "The manifest spec version. Bumped only for a breaking change.",
-      "const": 1
+      "description": "The manifest spec version, as semver. Bumped only for a breaking change; while the major is 0 the spec is still settling. Clients also read the legacy number 1 as this version.",
+      "const": "0.0.1"
     },
     "schema": { "$ref": "#/$defs/schemaJSON" },
     "primaryKey": {

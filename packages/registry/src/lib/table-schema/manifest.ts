@@ -18,18 +18,26 @@ import type { SchemaJSON } from "./types";
  */
 
 /**
- * The manifest spec version.
+ * The manifest spec version, as semver.
  *
- * Additive, optional fields do not bump it — clients ignore fields they do not
- * know. A breaking change bumps it, and `parseTableManifest` gains a step that
- * brings the older shape forward. The spec is published as JSON Schema at
+ * It starts at `0.0.1`: while the major is `0` the spec is still settling and
+ * a breaking change may land in any release. Additive, optional fields do not
+ * bump it — clients ignore fields they do not know. A breaking change bumps
+ * it, and `parseTableManifest` gains a step that brings the older shape
+ * forward. The spec is published as JSON Schema at
  * {@link TABLE_MANIFEST_SCHEMA_URL}.
  */
-export const TABLE_MANIFEST_VERSION = 1;
+export const TABLE_MANIFEST_VERSION = "0.0.1";
+
+/**
+ * What manifests carried before the version became semver: the number `1`.
+ * The shape is the same, so it is read as {@link TABLE_MANIFEST_VERSION}.
+ */
+export const LEGACY_TABLE_MANIFEST_VERSION = 1;
 
 /** Where the JSON Schema for {@link TABLE_MANIFEST_VERSION} is published. */
 export const TABLE_MANIFEST_SCHEMA_URL =
-  "https://data-table.openstatus.dev/schema/table-manifest.v1.json";
+  "https://data-table.openstatus.dev/schema/table-manifest.v0.0.1.json";
 
 /**
  * What the endpoint can compute.
@@ -124,7 +132,7 @@ export function isValidHeaderName(value: unknown): value is string {
 }
 
 export type TableManifest = {
-  version: number;
+  version: string;
   schema: SchemaJSON;
   /**
    * The column that identifies a row on the wire.
@@ -433,10 +441,16 @@ export function parseTableManifest(
     throw new TableManifestError("Manifest is not an object");
   }
 
-  // Absent is read as 1: manifests written by hand before the field mattered.
-  // Any other version is a breaking change this build cannot read, and a
-  // guess at it would render the wrong table rather than none.
-  if (value.version !== undefined && value.version !== TABLE_MANIFEST_VERSION) {
+  // Absent is read as current: manifests written by hand before the field
+  // mattered. The number `1` is what endpoints sent before the version became
+  // semver, and is the same shape. Any other version is a breaking change this
+  // build cannot read, and a guess at it would render the wrong table rather
+  // than none.
+  if (
+    value.version !== undefined &&
+    value.version !== TABLE_MANIFEST_VERSION &&
+    value.version !== LEGACY_TABLE_MANIFEST_VERSION
+  ) {
     throw new TableManifestError(
       `Unknown manifest version ${JSON.stringify(value.version)}. This build understands version ${TABLE_MANIFEST_VERSION}.`,
     );

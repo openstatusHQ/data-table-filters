@@ -681,11 +681,25 @@ describe("manifest version", () => {
     expect(parseTableManifest(rest).version).toBe(TABLE_MANIFEST_VERSION);
   });
 
-  it.each([2, 0, "1", null])("rejects version %j", (version) => {
-    expect(() => parseTableManifest({ ...manifest(), version })).toThrow(
-      /Unknown manifest version/,
+  it("reads the legacy numeric version 1 as the current one", () => {
+    expect(parseTableManifest({ ...manifest(), version: 1 }).version).toBe(
+      TABLE_MANIFEST_VERSION,
     );
   });
+
+  it("starts at 0.0.1", () => {
+    expect(TABLE_MANIFEST_VERSION).toBe("0.0.1");
+    expect(manifest().version).toBe("0.0.1");
+  });
+
+  it.each([2, 0, "1", "0.0.2", "1.0.0", null])(
+    "rejects version %j",
+    (version) => {
+      expect(() => parseTableManifest({ ...manifest(), version })).toThrow(
+        /Unknown manifest version/,
+      );
+    },
+  );
 
   it("ignores unknown top-level fields", () => {
     const parsed = parseTableManifest({ ...manifest(), futureField: { a: 1 } });

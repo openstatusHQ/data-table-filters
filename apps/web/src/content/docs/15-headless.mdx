@@ -43,7 +43,7 @@ network intact:
 
 ```ts
 type TableManifest = {
-  version: number;
+  version: string;
   schema: SchemaJSON;
   /** The column that identifies a row on the wire. */
   primaryKey: string;
@@ -121,19 +121,23 @@ cannot identify.
 
 The manifest is a versioned, published format, not just a TypeScript type. The
 JSON Schema (draft 2020-12) is served at
-[`https://data-table.openstatus.dev/schema/table-manifest.v1.json`](/schema/table-manifest.v1.json),
+[`https://data-table.openstatus.dev/schema/table-manifest.v0.0.1.json`](/schema/table-manifest.v0.0.1.json),
 which is also its `$id`. Point a validator at it from any language. A test pins
 it to `parseTableManifest`, so the two cannot drift.
 
-**Compatibility.** `version` is the spec version, currently `1`
-(`TABLE_MANIFEST_VERSION`).
+**Compatibility.** `version` is the spec version as semver, currently `"0.0.1"`
+(`TABLE_MANIFEST_VERSION`). While the major is `0` the spec is still settling:
+a breaking change may land in any release, and `1.0.0` will mark the point
+where it stops.
 
 - A new optional field does **not** bump it. Clients must ignore fields they do
   not know, so an older client keeps working against a newer endpoint.
 - A breaking change bumps it. `parseTableManifest` gains a step that migrates
   the older shape, so newer clients keep reading older endpoints.
 - A version the client does not know is rejected with a `TableManifestError`,
-  rather than rendered as a guess. A manifest with no `version` is read as `1`.
+  rather than rendered as a guess. A manifest with no `version`, or with the
+  number `1` that endpoints sent before the version became semver, is read as
+  the current one.
 
 The schema says what a conforming endpoint sends. The parser is more forgiving
 on the way in: it drops an unusable column, action or `auth` with a warning and

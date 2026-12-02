@@ -201,7 +201,7 @@ FACETED_KEYS = [
 
 def build_manifest(api_key: str | None) -> dict[str, Any]:
     return {
-        "version": 1,
+        "version": "0.0.1",
         "schema": {"version": 1, "columns": COLUMNS},
         "primaryKey": PRIMARY_KEY,
         "rowLabel": "{id} · {customer}",
