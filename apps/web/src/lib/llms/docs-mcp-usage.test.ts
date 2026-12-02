@@ -6,6 +6,7 @@ import {
   MCP_KEYS,
   recordToolCalls,
   toolCallsFromBody,
+  toolCallsFromText,
 } from "./docs-mcp-usage";
 
 const call = (name: unknown, id = 1) => ({
@@ -45,6 +46,30 @@ describe("toolCallsFromBody", () => {
     expect(toolCallsFromBody(null)).toEqual([]);
     expect(toolCallsFromBody("tools/call")).toEqual([]);
     expect(toolCallsFromBody({ method: "tools/call" })).toEqual([]);
+  });
+
+  it("ignores malformed tool calls for a known tool", () => {
+    const { jsonrpc: _jsonrpc, ...noVersion } = call("search_docs");
+    const { id: _id, ...noId } = call("search_docs");
+    expect(toolCallsFromBody(noVersion)).toEqual([]);
+    expect(
+      toolCallsFromBody({ ...call("search_docs"), jsonrpc: "1.0" }),
+    ).toEqual([]);
+    expect(toolCallsFromBody(noId)).toEqual([]);
+    expect(toolCallsFromBody({ ...call("search_docs"), id: null })).toEqual([]);
+  });
+});
+
+describe("toolCallsFromText", () => {
+  it("parses a raw body", () => {
+    expect(toolCallsFromText(JSON.stringify(call("get_doc")))).toEqual([
+      "get_doc",
+    ]);
+  });
+
+  it("counts nothing for invalid JSON", () => {
+    expect(toolCallsFromText("{not json")).toEqual([]);
+    expect(toolCallsFromText("")).toEqual([]);
   });
 });
 

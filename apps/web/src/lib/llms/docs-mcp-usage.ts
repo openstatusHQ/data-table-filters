@@ -33,8 +33,10 @@ export const MCP_KEYS = {
 
 /**
  * The tool names called in one JSON-RPC body — a single message or a batch.
- * Anything that is not a `tools/call` for one of our tools is ignored, so a
- * client sending a made-up name cannot create keys.
+ * Only well-formed `tools/call` requests for one of our tools count: a
+ * `jsonrpc: "2.0"` message with an `id` (without one it is a notification,
+ * which the server never answers). Anything else is ignored, so a client
+ * sending a made-up name or a malformed message cannot create or inflate keys.
  */
 export function toolCallsFromBody(body: unknown): DocsMcpTool[] {
   const messages = Array.isArray(body) ? body : [body];
@@ -42,10 +44,14 @@ export function toolCallsFromBody(body: unknown): DocsMcpTool[] {
 
   for (const message of messages) {
     if (!message || typeof message !== "object") continue;
-    const { method, params } = message as {
+    const { jsonrpc, id, method, params } = message as {
+      jsonrpc?: unknown;
+      id?: unknown;
       method?: unknown;
       params?: { name?: unknown };
     };
+    if (jsonrpc !== "2.0") continue;
+    if (typeof id !== "string" && typeof id !== "number") continue;
     if (method !== "tools/call") continue;
     const name = params?.name;
     if (typeof name === "string" && KNOWN.has(name)) {
@@ -54,6 +60,15 @@ export function toolCallsFromBody(body: unknown): DocsMcpTool[] {
   }
 
   return tools;
+}
+
+/** `toolCallsFromBody` for a raw request body; invalid JSON counts nothing. */
+export function toolCallsFromText(text: string): DocsMcpTool[] {
+  try {
+    return toolCallsFromBody(JSON.parse(text));
+  } catch {
+    return [];
+  }
 }
 
 export async function recordToolCalls(
