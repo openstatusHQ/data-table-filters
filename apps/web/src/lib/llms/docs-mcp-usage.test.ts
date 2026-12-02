@@ -1,12 +1,12 @@
 import type { CounterPipeline } from "@/lib/registry/installs";
 import { describe, expect, it } from "vitest";
+import { createDocsMcpServer } from "./docs-mcp";
 import {
   DOCS_MCP_TOOLS,
   MCP_KEYS,
   recordToolCalls,
   toolCallsFromBody,
 } from "./docs-mcp-usage";
-import { createDocsMcpServer } from "./docs-mcp";
 
 const call = (name: unknown, id = 1) => ({
   jsonrpc: "2.0",
