@@ -1,0 +1,4 @@
+# Published manifest spec files are locked by the sha256 of their exact bytes
+# (see apps/web/public/schema/README.md), so their line endings must not vary
+# by checkout.
+apps/web/public/schema/*.json text eol=lf

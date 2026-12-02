@@ -5,10 +5,13 @@ import {
   createTableManifest,
   createTableManifestHandler,
   DEFAULT_CAPABILITIES,
+  describeSupportedManifestVersions,
   fetchTableManifest,
+  isSupportedManifestVersion,
   isValidHeaderName,
   MANIFEST_LIMITS,
   manifestETag,
+  parseSemver,
   parseTableManifest,
   parseWwwAuthenticateScheme,
   TABLE_MANIFEST_VERSION,
@@ -698,19 +701,119 @@ describe("manifest version", () => {
     expect(manifest().version).toBe("0.0.1");
   });
 
-  it.each([2, 0, "1", "0.0.2", "1.0.0", null])(
-    "rejects version %j",
+  it.each(["0.0.1", "0.0.2", "0.0.9", "0.0.0"])(
+    "reads version %j, which shares this build's major and 0.x minor",
     (version) => {
-      expect(() => parseTableManifest({ ...manifest(), version })).toThrow(
-        /Unknown manifest version/,
+      expect(parseTableManifest({ ...manifest(), version }).version).toBe(
+        TABLE_MANIFEST_VERSION,
       );
     },
   );
+
+  it.each([
+    "0.1.0",
+    "1.0.0",
+    "1",
+    "abc",
+    "0.0.1-beta",
+    "v0.0.1",
+    "",
+    2,
+    0,
+    null,
+    true,
+    {},
+  ])("rejects version %j", (version) => {
+    expect(() => parseTableManifest({ ...manifest(), version })).toThrow(
+      TableManifestError,
+    );
+    expect(() => parseTableManifest({ ...manifest(), version })).toThrow(
+      /Unknown manifest version/,
+    );
+  });
+
+  it("says which versions this build reads when it rejects one", () => {
+    expect(() =>
+      parseTableManifest({ ...manifest(), version: "0.1.0" }),
+    ).toThrow(
+      'Unknown manifest version "0.1.0". This build implements spec 0.0.1 and reads versions 0.0.x, the legacy number 1, or no version.',
+    );
+  });
 
   it("ignores unknown top-level fields", () => {
     const parsed = parseTableManifest({ ...manifest(), futureField: { a: 1 } });
     expect(parsed).not.toHaveProperty("futureField");
     expect(parsed.primaryKey).toBe("uuid");
+  });
+});
+
+describe("isSupportedManifestVersion", () => {
+  // [manifest version, client version, supported]
+  const cases: [unknown, string, boolean][] = [
+    // 0.x: same major and same minor.
+    ["0.0.1", "0.0.1", true],
+    ["0.0.2", "0.0.1", true],
+    ["0.0.9", "0.0.1", true],
+    ["0.0.0", "0.0.1", true],
+    ["0.1.0", "0.0.1", false],
+    ["1.0.0", "0.0.1", false],
+    ["0.2.5", "0.2.0", true],
+    ["0.3.0", "0.2.0", false],
+    // 0.x: an older minor is still read, so published versions stay readable.
+    ["0.1.9", "0.2.0", true],
+    ["0.0.1", "0.2.0", true],
+    // 1.x and up: same major, any minor or patch.
+    ["1.0.0", "1.2.0", true],
+    ["1.2.0", "1.2.0", true],
+    ["1.9.3", "1.2.0", true],
+    ["2.0.0", "1.2.0", false],
+    ["0.9.9", "1.2.0", false],
+    ["10.0.0", "10.4.1", true],
+    // Not plain semver.
+    ["1", "0.0.1", false],
+    ["0.0", "0.0.1", false],
+    ["0.0.1.0", "0.0.1", false],
+    ["00.0.1", "0.0.1", false],
+    ["0.01.1", "0.0.1", false],
+    ["0.0.1-rc.1", "0.0.1", false],
+    ["0.0.1+build", "0.0.1", false],
+    [" 0.0.1", "0.0.1", false],
+    ["abc", "0.0.1", false],
+    ["", "0.0.1", false],
+    [1, "0.0.1", false],
+    [null, "0.0.1", false],
+    [undefined, "0.0.1", false],
+    // A malformed client version supports nothing.
+    ["0.0.1", "latest", false],
+  ];
+
+  it.each(cases)("%j against a %s client → %s", (version, current, ok) => {
+    expect(isSupportedManifestVersion(version, current)).toBe(ok);
+  });
+
+  it("defaults to the version this build implements", () => {
+    expect(isSupportedManifestVersion(TABLE_MANIFEST_VERSION)).toBe(true);
+    expect(isSupportedManifestVersion("0.0.2")).toBe(true);
+    expect(isSupportedManifestVersion("0.1.0")).toBe(false);
+  });
+
+  it.each([
+    ["0.0.1", "0.0.x"],
+    ["0.3.2", "0.0.x to 0.3.x"],
+    ["1.2.0", "1.x.x"],
+    ["latest", "latest"],
+  ])("describes what a %s client reads as %s", (current, expected) => {
+    expect(describeSupportedManifestVersions(current)).toBe(expected);
+  });
+
+  it("parses plain semver only", () => {
+    expect(parseSemver("1.22.333")).toEqual({
+      major: 1,
+      minor: 22,
+      patch: 333,
+    });
+    expect(parseSemver("1.2")).toBeNull();
+    expect(parseSemver(123)).toBeNull();
   });
 });
 

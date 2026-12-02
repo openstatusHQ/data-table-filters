@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://data-table.openstatus.dev/schema/table-manifest.v0.0.1.json",
   "title": "Table manifest v0.0.1",
-  "description": "What a data-table endpoint says about itself: the schema, which column identifies a row, what the server can compute, what may be done to a row, and what credentials the data endpoint needs. Clients must ignore fields they do not know; additive optional fields do not change `version`. Some rules cannot be expressed here and are checked by the reference parser (parseTableManifest): column keys are unique, `primaryKey`, `chart.columnKey`, `defaults.sort.id` and `defaults.columnVisibility` keys name columns in `schema`, and action ids are unique.",
+  "description": "What a data-table endpoint says about itself: the schema, which column identifies a row, what the server can compute, what may be done to a row, and what credentials the data endpoint needs. Clients must ignore fields they do not know. This file is immutable once published: any change to the spec, however small, is published as a new file with a new `version`. Some rules cannot be expressed here and are checked by the reference parser (parseTableManifest): column keys are unique, `primaryKey`, `chart.columnKey`, `defaults.sort.id` and `defaults.columnVisibility` keys name columns in `schema`, and action ids are unique.",
   "type": "object",
   "required": ["version", "schema", "primaryKey"],
   "properties": {
     "version": {
-      "description": "The manifest spec version, as semver. Bumped only for a breaking change; while the major is 0 the spec is still settling. Clients also read the legacy number 1 as this version.",
+      "description": "The spec version this manifest implements, as semver. It covers the manifest and the list endpoint's wire contract. Patch is a clarification, minor is additive, major is breaking; while the major is 0 a minor bump may be breaking and patch carries additive changes. A client reads any version with its own major, except, while the major is 0, a newer minor; it also reads the legacy number 1 as 0.0.1.",
       "const": "0.0.1"
     },
     "schema": { "$ref": "#/$defs/schemaJSON" },

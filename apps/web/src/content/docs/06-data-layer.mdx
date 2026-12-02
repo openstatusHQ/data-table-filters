@@ -98,7 +98,8 @@ Nothing here requires TypeScript. A Go or Python service implements two `GET`
 endpoints:
 
 1. **The manifest**, as JSON valid against the
-   [manifest JSON Schema](/schema/table-manifest.v0.0.1.json). See
+   [manifest JSON Schema](/schema/table-manifest.v0.0.1.json) of the spec
+   version it sends in `version`. See
    [Manifest spec](/docs/headless#manifest-spec).
 2. **The list**, answering the [request format](#request-format) with the
    [response shape](#api-response-shape). SuperJSON is optional: send plain JSON
@@ -107,7 +108,10 @@ endpoints:
    `createDataTableQueryOptions` directly, pass
    `transport.parseResponse: autoParser(schema)` (or `schemaJsonParser`).
 
-Ignore query parameters you do not know. If the endpoint needs credentials,
+The spec version covers this wire contract too: the parameters, delimiters
+and response shape above are those of the version your manifest declares, and
+changing any of them is a breaking spec change. Ignore query parameters you do
+not know. If the endpoint needs credentials,
 declare the scheme in the manifest's `auth` and answer `401` with a
 `WWW-Authenticate` header when they are missing or invalid, so the table can
 say so. Answer `403` when they are valid but do not grant access; the table

@@ -120,24 +120,47 @@ cannot identify.
 ## Manifest spec
 
 The manifest is a versioned, published format, not just a TypeScript type. The
-JSON Schema (draft 2020-12) is served at
+JSON Schema (draft 2020-12) for the current version is served at
 [`https://data-table.openstatus.dev/schema/table-manifest.v0.0.1.json`](/schema/table-manifest.v0.0.1.json),
-which is also its `$id`. Point a validator at it from any language. A test pins
-it to `parseTableManifest`, so the two cannot drift.
+which is also its `$id`. Point a validator at it from any language. Tests pin
+it to `parseTableManifest`, so the two cannot drift, and check that manifests
+written to every published version are still read.
 
-**Compatibility.** `version` is the spec version as semver, currently `"0.0.1"`
-(`TABLE_MANIFEST_VERSION`). While the major is `0` the spec is still settling:
-a breaking change may land in any release, and `1.0.0` will mark the point
-where it stops.
+**Versioning.** `version` is the spec version as semver, currently `"0.0.1"`
+(`TABLE_MANIFEST_VERSION`). It covers both the manifest and the list
+endpoint's [wire contract](/docs/data-layer#request-format): parameter names,
+delimiters, filter encodings and the response shape.
 
-- A new optional field does **not** bump it. Clients must ignore fields they do
-  not know, so an older client keeps working against a newer endpoint.
-- A breaking change bumps it. `parseTableManifest` gains a step that migrates
-  the older shape, so newer clients keep reading older endpoints.
-- A version the client does not know is rejected with a `TableManifestError`,
-  rather than rendered as a guess. A manifest with no `version`, or with the
-  number `1` that endpoints sent before the version became semver, is read as
-  the current one.
+- **Patch** is a clarification only: what validates does not change.
+- **Minor** is additive and backward compatible: a new optional field, or a new
+  enum member a client may ignore.
+- **Major** is breaking: a removed or renamed field, tighter validation, a
+  changed delimiter or reserved parameter, a default whose meaning changes.
+
+While the major is `0` the spec is still settling, so a **minor** bump may be
+breaking and **patch** carries additive changes and clarifications. `1.0.0`
+will mark the point where that stops.
+
+**Each version has its own URL, and a published file never changes.** The
+schema for version `X.Y.Z` is served at
+`https://data-table.openstatus.dev/schema/table-manifest.vX.Y.Z.json`, which is
+also its `$id`. Any change to the spec, even a new optional field or a reworded
+description, is published as a new file with a new version.
+
+**What a client reads.** `parseTableManifest` accepts any version with its own
+major, except, while the major is `0`, a newer minor (which may be breaking). A
+client built for `0.0.1` reads `0.0.1` and `0.0.9` but not `0.1.0` or `1.0.0`;
+a client built for `0.2.0` also reads `0.0.x` and `0.1.x`; a client built for
+`1.2.0` reads any `1.x.y` and ignores fields it does not know. Anything else,
+including a version that is not plain semver, is rejected with a
+`TableManifestError` that names the versions the build reads, rather than
+rendered as a guess. A manifest with no `version`, or with the number `1` that
+endpoints sent before the version became semver, is read as `0.0.1`.
+
+**For endpoint authors.** Send the version you implemented, and keep sending
+it until you implement a newer one. Newer clients keep reading it within the
+same major: every published version within the current major stays readable,
+and dropping one is a major bump.
 
 The schema says what a conforming endpoint sends. The parser is more forgiving
 on the way in: it drops an unusable column, action or `auth` with a warning and

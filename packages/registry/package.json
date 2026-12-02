@@ -78,6 +78,7 @@
   "scripts": {
     "registry:build": "node scripts/transform-imports.mjs && cd dist && npx shadcn@latest build && cd .. && node scripts/copy-to-web.mjs && prettier --write public/r --log-level warn",
     "conformance": "tsx scripts/conformance.ts",
+    "spec:lock": "tsx scripts/lock-manifest-schema.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   }

@@ -1,0 +1,407 @@
+{
+  "version": "0.0.1",
+  "schema": {
+    "version": 1,
+    "columns": [
+      {
+        "key": "uuid",
+        "optional": false,
+        "label": "Request ID",
+        "display": {
+          "type": "text"
+        },
+        "hidden": false,
+        "enableHiding": true,
+        "hideHeader": false,
+        "resizable": false,
+        "sortable": false,
+        "filter": null,
+        "sheet": null,
+        "provenance": {
+          "source": "manual"
+        },
+        "kind": "string"
+      },
+      {
+        "key": "level",
+        "optional": false,
+        "label": "Level",
+        "display": {
+          "type": "level-indicator"
+        },
+        "hidden": false,
+        "enableHiding": true,
+        "hideHeader": false,
+        "resizable": false,
+        "sortable": false,
+        "filter": {
+          "type": "checkbox",
+          "defaultOpen": true,
+          "commandDisabled": false,
+          "options": [
+            {
+              "label": "error",
+              "value": "error"
+            },
+            {
+              "label": "warn",
+              "value": "warn"
+            },
+            {
+              "label": "info",
+              "value": "info"
+            }
+          ]
+        },
+        "sheet": null,
+        "provenance": {
+          "source": "manual"
+        },
+        "kind": "enum",
+        "enumValues": ["error", "warn", "info"]
+      },
+      {
+        "key": "date",
+        "optional": false,
+        "label": "Date",
+        "display": {
+          "type": "timestamp"
+        },
+        "hidden": false,
+        "enableHiding": true,
+        "hideHeader": false,
+        "resizable": false,
+        "sortable": true,
+        "filter": {
+          "type": "timerange",
+          "defaultOpen": false,
+          "commandDisabled": true
+        },
+        "sheet": null,
+        "provenance": {
+          "source": "manual"
+        },
+        "kind": "timestamp",
+        "size": 200
+      },
+      {
+        "key": "method",
+        "optional": false,
+        "label": "Method",
+        "display": {
+          "type": "badge"
+        },
+        "hidden": false,
+        "enableHiding": true,
+        "hideHeader": false,
+        "resizable": false,
+        "sortable": false,
+        "filter": {
+          "type": "checkbox",
+          "defaultOpen": false,
+          "commandDisabled": false,
+          "options": [
+            {
+              "label": "GET",
+              "value": "GET"
+            },
+            {
+              "label": "POST",
+              "value": "POST"
+            }
+          ]
+        },
+        "sheet": null,
+        "provenance": {
+          "source": "manual"
+        },
+        "kind": "enum",
+        "enumValues": ["GET", "POST"]
+      },
+      {
+        "key": "pathname",
+        "optional": false,
+        "label": "Path",
+        "display": {
+          "type": "code"
+        },
+        "hidden": false,
+        "enableHiding": true,
+        "hideHeader": false,
+        "resizable": false,
+        "sortable": false,
+        "filter": {
+          "type": "input",
+          "defaultOpen": false,
+          "commandDisabled": false
+        },
+        "sheet": null,
+        "provenance": {
+          "source": "manual"
+        },
+        "kind": "string"
+      },
+      {
+        "key": "status",
+        "optional": false,
+        "label": "Status",
+        "display": {
+          "type": "status-code"
+        },
+        "hidden": false,
+        "enableHiding": true,
+        "hideHeader": false,
+        "resizable": false,
+        "sortable": false,
+        "filter": {
+          "type": "checkbox",
+          "defaultOpen": false,
+          "commandDisabled": false,
+          "options": [
+            {
+              "label": "200",
+              "value": 200
+            },
+            {
+              "label": "404",
+              "value": 404
+            },
+            {
+              "label": "500",
+              "value": 500
+            }
+          ]
+        },
+        "sheet": null,
+        "provenance": {
+          "source": "manual"
+        },
+        "kind": "number",
+        "size": 60
+      },
+      {
+        "key": "latency",
+        "optional": false,
+        "label": "Latency",
+        "display": {
+          "type": "bar",
+          "min": 0,
+          "max": 5000,
+          "unit": "ms"
+        },
+        "hidden": false,
+        "enableHiding": true,
+        "hideHeader": false,
+        "resizable": false,
+        "sortable": true,
+        "filter": {
+          "type": "slider",
+          "defaultOpen": false,
+          "commandDisabled": false,
+          "min": 0,
+          "max": 5000,
+          "unit": "ms"
+        },
+        "sheet": null,
+        "provenance": {
+          "source": "manual"
+        },
+        "kind": "number"
+      },
+      {
+        "key": "cached",
+        "optional": false,
+        "label": "Cached",
+        "display": {
+          "type": "boolean"
+        },
+        "hidden": false,
+        "enableHiding": true,
+        "hideHeader": false,
+        "resizable": false,
+        "sortable": false,
+        "filter": {
+          "type": "checkbox",
+          "defaultOpen": false,
+          "commandDisabled": false,
+          "options": [
+            {
+              "label": "true",
+              "value": true
+            },
+            {
+              "label": "false",
+              "value": false
+            }
+          ]
+        },
+        "sheet": null,
+        "provenance": {
+          "source": "manual"
+        },
+        "kind": "boolean"
+      },
+      {
+        "key": "regions",
+        "optional": false,
+        "label": "Regions",
+        "display": {
+          "type": "badge"
+        },
+        "hidden": false,
+        "enableHiding": true,
+        "hideHeader": false,
+        "resizable": false,
+        "sortable": false,
+        "filter": {
+          "type": "checkbox",
+          "defaultOpen": false,
+          "commandDisabled": false
+        },
+        "sheet": null,
+        "provenance": {
+          "source": "manual"
+        },
+        "kind": "array",
+        "arrayItem": {
+          "optional": false,
+          "label": "",
+          "display": {
+            "type": "badge"
+          },
+          "hidden": false,
+          "enableHiding": true,
+          "hideHeader": false,
+          "resizable": false,
+          "sortable": false,
+          "filter": {
+            "type": "checkbox",
+            "defaultOpen": false,
+            "commandDisabled": false,
+            "options": [
+              {
+                "label": "ams",
+                "value": "ams"
+              },
+              {
+                "label": "iad",
+                "value": "iad"
+              },
+              {
+                "label": "gru",
+                "value": "gru"
+              }
+            ]
+          },
+          "sheet": null,
+          "provenance": {
+            "source": "manual"
+          },
+          "kind": "enum",
+          "enumValues": ["ams", "iad", "gru"]
+        }
+      },
+      {
+        "key": "headers",
+        "optional": false,
+        "label": "Headers",
+        "display": {
+          "type": "text"
+        },
+        "hidden": true,
+        "enableHiding": false,
+        "hideHeader": false,
+        "resizable": false,
+        "sortable": false,
+        "filter": null,
+        "sheet": null,
+        "provenance": {
+          "source": "manual"
+        },
+        "kind": "record"
+      },
+      {
+        "key": "message",
+        "optional": true,
+        "label": "Message",
+        "display": {
+          "type": "text"
+        },
+        "hidden": true,
+        "enableHiding": true,
+        "hideHeader": false,
+        "resizable": false,
+        "sortable": false,
+        "filter": {
+          "type": "input",
+          "defaultOpen": false,
+          "commandDisabled": false
+        },
+        "sheet": null,
+        "provenance": {
+          "source": "manual"
+        },
+        "kind": "string"
+      }
+    ]
+  },
+  "primaryKey": "uuid",
+  "rowLabel": "{method} {pathname}",
+  "capabilities": {
+    "facets": true,
+    "totalRowCount": true,
+    "filterRowCount": true,
+    "chart": true,
+    "backwardPagination": true,
+    "actions": true,
+    "facetedColumns": ["level", "method", "status"]
+  },
+  "chart": {
+    "columnKey": "date",
+    "series": [
+      {
+        "key": "success",
+        "label": "Success",
+        "color": "#22c55e"
+      },
+      {
+        "key": "error",
+        "label": "Error",
+        "color": "#ef4444"
+      }
+    ],
+    "intervalMs": 60000
+  },
+  "actions": [
+    {
+      "id": "replay",
+      "label": "Replay",
+      "scope": ["row", "bulk"],
+      "href": "/api/actions/replay",
+      "maxIds": 100
+    },
+    {
+      "id": "purge",
+      "label": "Purge",
+      "scope": ["filter"],
+      "variant": "destructive",
+      "confirm": "Purge {count} {request|requests}?",
+      "href": "/api/actions/purge"
+    }
+  ],
+  "defaults": {
+    "sort": {
+      "id": "date",
+      "desc": true
+    },
+    "size": 50,
+    "columnVisibility": {
+      "message": false,
+      "headers": false
+    }
+  },
+  "auth": {
+    "type": "apiKey",
+    "header": "X-Api-Key"
+  }
+}

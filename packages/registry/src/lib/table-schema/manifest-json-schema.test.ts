@@ -24,9 +24,11 @@ import {
  * schema too.
  *
  * The schema lives in the docs site's `public/` so it is served at its `$id`.
+ * This pins the CURRENT version's file; `manifest-versions.test.ts` covers
+ * every published version, their immutability and their frozen fixtures.
  */
 const SCHEMA_PATH = new URL(
-  "../../../../../apps/web/public/schema/table-manifest.v0.0.1.json",
+  `../../../../../apps/web/public/schema/table-manifest.v${TABLE_MANIFEST_VERSION}.json`,
   import.meta.url,
 );
 const jsonSchema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8")) as {
@@ -170,7 +172,7 @@ describe("table manifest JSON Schema", () => {
 
   it("accepts a manifest written by hand with only the required fields", () => {
     const manifest = {
-      version: "0.0.1",
+      version: TABLE_MANIFEST_VERSION,
       schema: { columns: [{ key: "id", kind: "string", label: "ID" }] },
       primaryKey: "id",
     };

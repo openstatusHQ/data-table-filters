@@ -30,6 +30,11 @@ pnpm registry:build   # build shadcn registry artifacts
 - Migrations: `pnpm --filter web db:drizzle:migrate`
 - Seed test data: `pnpm --filter web db:drizzle:seed-test`
 
+### Manifest spec
+
+- Published schema files in `apps/web/public/schema/` are immutable: never edit one, not even whitespace. Any spec change (manifest or list wire contract) is a new `table-manifest.v<version>.json`.
+- Follow `apps/web/public/schema/README.md` to publish a version; `manifest-versions.test.ts` enforces the lock and the frozen fixtures.
+
 ## Coding standards
 
 ### Before every commit, run local checks

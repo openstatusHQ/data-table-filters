@@ -18,14 +18,15 @@ import type { SchemaJSON } from "./types";
  */
 
 /**
- * The manifest spec version, as semver.
+ * The manifest spec version, as semver. It versions both the manifest's shape
+ * and the list endpoint's wire contract (`lib/data-table/contract.ts`).
  *
- * It starts at `0.0.1`: while the major is `0` the spec is still settling and
- * a breaking change may land in any release. Additive, optional fields do not
- * bump it — clients ignore fields they do not know. A breaking change bumps
- * it, and `parseTableManifest` gains a step that brings the older shape
- * forward. The spec is published as JSON Schema at
- * {@link TABLE_MANIFEST_SCHEMA_URL}.
+ * Every published version has its own immutable JSON Schema file, served at
+ * `https://data-table.openstatus.dev/schema/table-manifest.v<version>.json`.
+ * Patch is a clarification, minor is additive, major is breaking; while the
+ * major is `0`, a minor bump may break and patch carries additive changes too.
+ * See {@link isSupportedManifestVersion} for what this build reads, and
+ * `apps/web/public/schema/README.md` for how a version is released.
  */
 export const TABLE_MANIFEST_VERSION = "0.0.1";
 
@@ -34,6 +35,57 @@ export const TABLE_MANIFEST_VERSION = "0.0.1";
  * The shape is the same, so it is read as {@link TABLE_MANIFEST_VERSION}.
  */
 export const LEGACY_TABLE_MANIFEST_VERSION = 1;
+
+type Semver = { major: number; minor: number; patch: number };
+
+/** Plain `MAJOR.MINOR.PATCH`: no leading zeros, no pre-release, no build. */
+const SEMVER = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+
+/** `"1.2.3"` → `{ major: 1, minor: 2, patch: 3 }`; anything else → `null`. */
+export function parseSemver(value: unknown): Semver | null {
+  if (typeof value !== "string") return null;
+  const match = SEMVER.exec(value);
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+  };
+}
+
+/**
+ * True when a client built for spec `current` can read a manifest that says
+ * it is `version`.
+ *
+ * Same major, since within a major every change is additive and unknown fields
+ * are ignored. While the major is `0` a minor bump may break, so a NEWER
+ * version must also share the minor: a `0.0.1` client reads `0.0.9` but not
+ * `0.1.0`. An OLDER version within the major is always read (a breaking 0.x
+ * minor comes with a migration step in `parseTableManifest`), so every
+ * published version within the current major stays readable. A version that
+ * is not plain semver is never supported. The legacy number `1` and a missing
+ * version are `parseTableManifest`'s concern, not this rule's.
+ */
+export function isSupportedManifestVersion(
+  version: unknown,
+  current: string = TABLE_MANIFEST_VERSION,
+): boolean {
+  const theirs = parseSemver(version);
+  const ours = parseSemver(current);
+  if (!theirs || !ours) return false;
+  if (theirs.major !== ours.major) return false;
+  return ours.major !== 0 || theirs.minor <= ours.minor;
+}
+
+/** The versions {@link isSupportedManifestVersion} accepts, for messages. */
+export function describeSupportedManifestVersions(
+  current: string = TABLE_MANIFEST_VERSION,
+): string {
+  const ours = parseSemver(current);
+  if (!ours) return current;
+  if (ours.major !== 0) return `${ours.major}.x.x`;
+  return ours.minor === 0 ? "0.0.x" : `0.0.x to 0.${ours.minor}.x`;
+}
 
 /** Where the JSON Schema for {@link TABLE_MANIFEST_VERSION} is published. */
 export const TABLE_MANIFEST_SCHEMA_URL =
@@ -445,16 +497,17 @@ export function parseTableManifest(
 
   // Absent is read as current: manifests written by hand before the field
   // mattered. The number `1` is what endpoints sent before the version became
-  // semver, and is the same shape. Any other version is a breaking change this
-  // build cannot read, and a guess at it would render the wrong table rather
+  // semver, and is the same shape. Otherwise the version must be one this
+  // build can read (see `isSupportedManifestVersion`): anything else may be a
+  // breaking change, and a guess at it would render the wrong table rather
   // than none.
   if (
     value.version !== undefined &&
-    value.version !== TABLE_MANIFEST_VERSION &&
-    value.version !== LEGACY_TABLE_MANIFEST_VERSION
+    value.version !== LEGACY_TABLE_MANIFEST_VERSION &&
+    !isSupportedManifestVersion(value.version)
   ) {
     throw new TableManifestError(
-      `Unknown manifest version ${JSON.stringify(value.version)}. This build understands version ${TABLE_MANIFEST_VERSION}.`,
+      `Unknown manifest version ${JSON.stringify(value.version)}. This build implements spec ${TABLE_MANIFEST_VERSION} and reads versions ${describeSupportedManifestVersions()}, the legacy number ${LEGACY_TABLE_MANIFEST_VERSION}, or no version.`,
     );
   }
 

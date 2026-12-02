@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "schema": {
+    "columns": [{ "key": "id", "kind": "string", "label": "ID" }]
+  },
+  "primaryKey": "id"
+}
