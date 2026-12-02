@@ -1,5 +1,8 @@
 import { createDocsMcpHandler } from "@/lib/llms/docs-mcp";
+import { recordToolCalls, toolCallsFromBody } from "@/lib/llms/docs-mcp-usage";
 import { getAllSections, getSection } from "@/lib/mdx";
+import { Redis } from "@upstash/redis";
+import { after } from "next/server";
 
 /**
  * The documentation as an MCP server, at `/api/mcp`.
@@ -8,7 +11,7 @@ import { getAllSections, getSection } from "@/lib/mdx";
  * `get_doc`, `list_blocks`, `get_install_plan` — instead of fetching pages by
  * URL and reading around the answer.
  */
-const handler = createDocsMcpHandler(async () => {
+const docsHandler = createDocsMcpHandler(async () => {
   const sections = await getAllSections("docs");
 
   const docs = await Promise.all(
@@ -20,5 +23,31 @@ const handler = createDocsMcpHandler(async () => {
 
   return docs.filter((doc) => doc !== null);
 });
+
+/**
+ * Serves the request unchanged, then counts its tool calls after the response
+ * is sent (see `docs-mcp-usage.ts`). Without Upstash credentials (local dev,
+ * CI) it is a pass-through.
+ */
+async function handler(request: Request): Promise<Response> {
+  if (
+    request.method === "POST" &&
+    process.env.UPSTASH_REDIS_REST_URL &&
+    process.env.UPSTASH_REDIS_REST_TOKEN
+  ) {
+    const at = new Date();
+    const body = request.clone();
+    after(async () => {
+      try {
+        const tools = toolCallsFromBody(await body.json());
+        await recordToolCalls(Redis.fromEnv(), { tools, at });
+      } catch (error) {
+        console.error("[docs-mcp-usage] failed to record", error);
+      }
+    });
+  }
+
+  return docsHandler(request);
+}
 
 export { handler as DELETE, handler as GET, handler as POST };
