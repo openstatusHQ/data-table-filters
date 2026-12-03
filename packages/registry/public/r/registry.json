@@ -824,7 +824,7 @@
           }
         }
       },
-      "docs": "Add a POST route, e.g. app/api/ai-filters/route.ts, with export const POST = createAIFilterHandler({ model, schema: tableSchema }) from @/lib/ai (any AI SDK model), then use <DataTableFilterAICommand api=\"/api/ai-filters\" ... /> in place of DataTableFilterCommand in the table's commandSlot. The model provider needs its API key in the server environment. See https://data-table.openstatus.dev/docs/ai-filters"
+      "docs": "Add a POST route, e.g. app/api/ai-filters/route.ts, with export const POST = createAIFilterHandler({ model, schema: tableSchema.definition }) from @/lib/ai (any AI SDK model), then use <DataTableFilterAICommand api=\"/api/ai-filters\" ... /> in place of DataTableFilterCommand in the table's commandSlot. The model provider needs its API key in the server environment. See https://data-table.openstatus.dev/docs/ai-filters"
     },
     {
       "name": "data-table-mcp",

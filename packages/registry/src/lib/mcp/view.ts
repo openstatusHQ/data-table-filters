@@ -226,4 +226,4 @@ export const VIEW_DESCRIPTION =
 
 /** The `view` parameter's description. */
 export const VIEW_PARAM_DESCRIPTION =
-  "A link to a view of this table: a `viewUrl` from an earlier result, or one a person shares. Its filters and sort are applied; a value in `filters` replaces the link's for that column. To drop a filter the link has, query with `filters` alone.";
+  "A link to a view of this table: a `viewUrl` from an earlier result, or one a person shares. Its filters and sort are applied; a value in `filters` replaces the link's for that column, and `[]` removes the link's filter on an array column. To drop every filter the link has, query with `filters` alone.";

@@ -282,6 +282,19 @@ describe("mergeViewFilters", () => {
     });
   });
 
+  it("drops the link's filter on an array column given an empty array", () => {
+    const merged = mergeViewFilters(
+      "?level=error&host=a",
+      { level: [] },
+      base,
+      schema,
+      zod,
+    );
+    expect(merged).toEqual({ level: [], host: "a" });
+    // An empty array is no filter: it is not echoed back or put in a link.
+    expect(filtersToToolInput(schema, merged)).toEqual({ host: "a" });
+  });
+
   it("refuses a link whose filters the tool itself would not accept", () => {
     // The tool only sorts by `latency`; the link asks for another column.
     const strict = zod.extend({
