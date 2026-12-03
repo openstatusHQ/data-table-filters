@@ -100,8 +100,10 @@ export { handler as POST, handler as GET, handler as DELETE };
 
 ### Drizzle/Postgres Example
 
+This is `createTableMCPHandler` over Drizzle, with `getData`. The demo's own `/drizzle/api/mcp` uses `createTableMCPHandlerFromManifest` instead, so hosts like Claude can show the table in the chat: see [From a manifest URL](#from-a-manifest-url) and [The table in the chat](#the-table-in-the-chat).
+
 ```ts
-// app/drizzle/api/mcp/route.ts
+// app/logs/api/mcp/route.ts
 import { createTableMCPHandler } from "@/lib/mcp";
 import { db } from "@/db/drizzle";
 import { logs } from "@/db/drizzle/schema";

@@ -333,17 +333,85 @@ describe("the table in the chat", () => {
   });
 
   it("does not offer row actions, even when the demo enables them", async () => {
+    // The handler caches the manifest, so load a fresh route module with
+    // actions on before its first request.
     process.env.ALLOW_DEMO_ACTIONS = "1";
     try {
-      const { tools } = (await mcp("tools/list")) as {
-        tools: { name: string }[];
+      vi.resetModules();
+      const fresh = await import("../mcp/route");
+      const response = await fresh.POST(
+        new Request("http://localhost/drizzle/api/mcp", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/list",
+            params: {},
+          }),
+        }),
+      );
+      const { result } = (await response.json()) as {
+        result: { tools: { name: string }[] };
       };
-      expect(tools.map((tool) => tool.name).sort()).toEqual(
+      expect(result.tools.map((tool) => tool.name).sort()).toEqual(
         ["query_table", "table_manifest", "table_page"].sort(),
       );
     } finally {
       delete process.env.ALLOW_DEMO_ACTIONS;
     }
+  });
+
+  it("sends the agent rows without `_actions`, even when the demo enables them", async () => {
+    process.env.ALLOW_DEMO_ACTIONS = "1";
+    try {
+      const mcpPayload = await fetchMcp();
+      expect(mcpPayload.rows.length).toBeGreaterThan(0);
+      for (const row of mcpPayload.rows) {
+        expect(Object.keys(row)).not.toContain("_actions");
+      }
+    } finally {
+      delete process.env.ALLOW_DEMO_ACTIONS;
+    }
+  });
+});
+
+describe("the chart query", () => {
+  /** A result whose scope has a range, so the chart query would run. */
+  function withChartScope(chartQuery: ReturnType<typeof vi.fn>) {
+    mocked.execute.mockImplementationOnce(async () => {
+      const result = structuredClone(mocked.result);
+      return {
+        ...result,
+        scope: {
+          ...result.scope,
+          db: { execute: chartQuery },
+          range: {
+            from: new Date("2025-01-15T10:00:00.000Z"),
+            to: new Date("2025-01-15T11:00:00.000Z"),
+          },
+        },
+      } as unknown as typeof mocked.result;
+    });
+  }
+
+  it("runs for the page", async () => {
+    const chartQuery = vi.fn(async () => ({ rows: [] }));
+    withChartScope(chartQuery);
+    await fetchRest();
+    expect(chartQuery).toHaveBeenCalledTimes(1);
+  });
+
+  // Neither the agent nor the in-chat table reads `chartData`, so the MCP
+  // route must not pay for the GROUP BY.
+  it("does not run for the MCP route", async () => {
+    const chartQuery = vi.fn(async () => ({ rows: [] }));
+    withChartScope(chartQuery);
+    await fetchMcp();
+    expect(chartQuery).not.toHaveBeenCalled();
   });
 });
 

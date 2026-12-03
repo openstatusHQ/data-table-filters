@@ -2,7 +2,7 @@ import { BASE_URL } from "@/lib/metadata/shared-metadata";
 import { createTableMCPHandlerFromManifest } from "@dtf/registry/lib/mcp";
 import { tableApp } from "@dtf/registry/lib/mcp-app";
 import { NextRequest } from "next/server";
-import { GET as listRoute } from "../route";
+import { listResponse } from "../list";
 import { GET as schemaRoute } from "../schema/route";
 
 /**
@@ -10,10 +10,14 @@ import { GET as schemaRoute } from "../schema/route";
  * chat by hosts that support MCP Apps.
  *
  * The tool is built from this table's manifest, and every row comes from the
- * REST route: `fetch` calls the two handlers in-process instead of going out
- * over the network. So the agent, the in-chat table and the page all read the
- * same payload, with no second projection to drift. Row actions are not
- * exposed: the manifest handler offers only `query_table`.
+ * list route's own code: `fetch` calls it in-process instead of going out
+ * over the network. So the agent, the in-chat table and the page read the
+ * same rows, with no second projection to drift.
+ *
+ * The in-process list skips two things neither the agent nor the in-chat
+ * table uses: the chart's GROUP BY, and the row actions (no `_actions` on
+ * rows, no `meta.actions`). Besides `query_table`, the route registers only
+ * the view's `table_page` and `table_manifest`, never an action tool.
  */
 const MANIFEST_URL = `${BASE_URL}/drizzle/api/schema`;
 
@@ -22,7 +26,10 @@ const inProcess: typeof fetch = async (input, init) => {
   const { pathname } = new URL(request.url);
   if (pathname.endsWith("/schema")) return schemaRoute(request);
   // The list handler reads `nextUrl`, which only a NextRequest carries.
-  return listRoute(new NextRequest(request));
+  return listResponse(new NextRequest(request), {
+    chart: false,
+    actions: false,
+  });
 };
 
 const handler = createTableMCPHandlerFromManifest({
