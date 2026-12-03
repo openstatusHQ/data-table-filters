@@ -19,7 +19,9 @@ const handler = createTableMCPHandler({
   description:
     "Query HTTP request logs with filters for level, method, host, pathname, latency, status, regions, date range, sort, and cursor-based pagination (cursor, size, direction)",
   schema: mcpSchema,
-  // Results link to this page with the same filters applied.
+  // Results link to this page with the same filters applied. Always the
+  // production site, also from a preview or local run: the demo has one
+  // public home, and a link has to open for whoever the agent hands it to.
   viewUrl: `${BASE_URL}/infinite`,
   getData: async ({ filters }) => {
     const totalData = [...mockLive, ...mock];

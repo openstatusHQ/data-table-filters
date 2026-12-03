@@ -162,9 +162,21 @@ describe("manifestErrorHint", () => {
   it("points at credentials, not CORS, when the endpoint refuses the request", () => {
     for (const host of ["api.example.com", null]) {
       const hint = manifestErrorHint(auth, host);
+      expect(hint).toContain("requires credentials");
       expect(hint).toContain("data-table-proxy");
       expect(hint).not.toContain("CORS");
     }
+  });
+
+  it("tells a refusal (403) apart from missing credentials (401)", () => {
+    const refused = new TableManifestAuthError({
+      status: 403,
+      url: "https://api.example.com/orders/schema",
+    });
+    const hint = manifestErrorHint(refused, "api.example.com");
+    expect(hint).toContain("refused access");
+    expect(hint).not.toContain("data-table-proxy");
+    expect(hint).not.toContain("CORS");
   });
 
   it("has nothing to add for a failure on this site", () => {

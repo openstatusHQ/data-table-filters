@@ -381,6 +381,12 @@ tool. A few rules keep it predictable:
   `size` is sent upstream with the manifest's `defaults`, while the page
   applies its own on load. Keep the two the same, or the person may see the
   rows in a different order than the agent did.
+- A value in `filters` replaces the link's value for that column; it cannot
+  remove one. To drop a filter the link has, query with `filters` alone.
+- A link longer than 4096 characters is not handed out (the result simply
+  has no `viewUrl`), because the tool would refuse to read it back.
+- `viewUrl` must not contain a username or password: it is part of every
+  result.
 - Without `viewUrl` there is no `view` parameter and no link in the results.
 
 ## Connecting Clients

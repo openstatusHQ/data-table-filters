@@ -519,6 +519,12 @@ describe("post-install notes", () => {
         withoutLinks.length,
         `${name} needs a \`docs\` string that says what to do after install`,
       ).toBeGreaterThan(80);
+      // Length alone would pass any long sentence. A wiring step names
+      // something to write: a JSX element, a call, or an import path.
+      expect(
+        /<[A-Z]\w+|\w+\(|@\/[\w/-]+|app\/[\w/[\]-]+/.test(withoutLinks),
+        `${name}: \`docs\` names no component, call or path to wire up`,
+      ).toBe(true);
     },
   );
 

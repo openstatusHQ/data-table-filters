@@ -701,7 +701,7 @@
         "https://data-table.openstatus.dev/r/data-table-schema.json"
       ],
       "dependencies": ["drizzle-orm@^0.45.2", "date-fns@^4.1.0"],
-      "docs": "In the route handler that serves the rows: const handler = createDrizzleHandler({ db, table, filters: defineFilters(tableSchema.definition), columnMapping, cursorColumn: \"date\" }) from @/lib/drizzle, then in GET parse the search params and return SuperJSON.stringify of await handler.execute(search). Filtering, facets, sorting and cursor pagination run in SQL. See https://data-table.openstatus.dev/docs/drizzle-orm"
+      "docs": "In the route handler that serves the rows: const handler = createDrizzleHandler({ db, table, filters: defineFilters(tableSchema.definition), columnMapping, cursorColumn: \"date\" }) from @/lib/drizzle. In GET, parse the search params, call const result = await handler.execute(search), and answer with the shape the client reads: SuperJSON.stringify({ data: result.data, meta: { totalRowCount: result.totalRowCount, filterRowCount: result.filterRowCount, facets: result.facets }, prevCursor: result.prevCursor, nextCursor: result.nextCursor }). superjson comes with the data-table-query block; install it yourself if you skip that block. See https://data-table.openstatus.dev/docs/drizzle-orm"
     },
     {
       "name": "data-table-query",
@@ -738,7 +738,7 @@
         "@tanstack/react-table@^9.2.3",
         "superjson@^2.2.2"
       ],
-      "docs": "Create the query options once: createDataTableQueryOptions({ queryKeyPrefix: \"my-table\", apiEndpoint: \"/my-table/api\", searchParamsSerializer }) from @/lib/data-table, and pass the result to useInfiniteQuery. It expects a same-origin endpoint answering SuperJSON with a millisecond-timestamp cursor; for any other API pass transport (base URL, headers, parseResponse) and a pagination strategy. See https://data-table.openstatus.dev/docs/data-fetching"
+      "docs": "Create the factory once: const dataOptions = createDataTableQueryOptions({ queryKeyPrefix: \"my-table\", apiEndpoint: \"/my-table/api\", searchParamsSerializer }) from @/lib/data-table. It returns a function: call it with the current filter state, useInfiniteQuery(dataOptions(search)). It expects a same-origin endpoint answering SuperJSON with a millisecond-timestamp cursor; for any other API pass transport (base URL, headers, parseResponse) and a pagination strategy. See https://data-table.openstatus.dev/docs/data-fetching"
     },
     {
       "name": "data-table-filter-command-ai",
@@ -824,7 +824,7 @@
           }
         }
       },
-      "docs": "Add a POST route that exports createAIFilterHandler({ model, schema: tableSchema }) from @/lib/ai (any AI SDK model), then use <DataTableFilterAICommand api=\"/api/ai-filters\" ... /> in place of DataTableFilterCommand in the table's commandSlot. The model provider needs its API key in the server environment. See https://data-table.openstatus.dev/docs/ai-filters"
+      "docs": "Add a POST route, e.g. app/api/ai-filters/route.ts, with export const POST = createAIFilterHandler({ model, schema: tableSchema }) from @/lib/ai (any AI SDK model), then use <DataTableFilterAICommand api=\"/api/ai-filters\" ... /> in place of DataTableFilterCommand in the table's commandSlot. The model provider needs its API key in the server environment. See https://data-table.openstatus.dev/docs/ai-filters"
     },
     {
       "name": "data-table-mcp",
@@ -871,7 +871,7 @@
         "superjson@^2.2.2",
         "zod@^4.3.6"
       ],
-      "docs": "Mount a route, e.g. app/api/mcp/route.ts: const handler = createTableMCPHandler({ schema, description, getData }) from @/lib/mcp (or createTableMCPHandlerFromManifest({ manifestUrl, authorize }) for a table described by a manifest URL), then export { handler as POST, handler as GET, handler as DELETE }. The route is open unless you guard it. Set viewUrl to the page that shows the table to get a link to the queried view in every result. See https://data-table.openstatus.dev/docs/mcp"
+      "docs": "Mount a route, e.g. app/api/mcp/route.ts: const handler = createTableMCPHandler({ schema, description, getData }) from @/lib/mcp (or createTableMCPHandlerFromManifest({ manifestUrl, authorize }) for a table described by a manifest URL), then export { handler as POST, handler as GET, handler as DELETE }. The route is open unless you guard it. Set viewUrl to the page that shows the table to get a link to the queried view in every result; that page must keep its filter state in the URL (the nuqs adapter). See https://data-table.openstatus.dev/docs/mcp"
     },
     {
       "name": "data-table-actions",
@@ -1003,7 +1003,7 @@
           "type": "registry:lib"
         }
       ],
-      "docs": "Pass it as the table's chartSlot: <DataTableInfinite chartSlot={<TimelineChart data={meta?.chartData ?? []} columnId=\"date\" />} />, imported from @/components/data-table/data-table-chart/timeline-chart. columnId is the timerange column the drag-to-zoom writes to. The endpoint has to return meta.chartData: the Drizzle handler does, and bucketChartData from @/lib/data-table/chart-data builds it for rows in memory. See https://data-table.openstatus.dev/docs/features"
+      "docs": "Pass it as the table's chartSlot: <DataTableInfinite chartSlot={<TimelineChart data={meta?.chartData ?? []} columnId=\"date\" />} />, imported from @/components/data-table/data-table-chart/timeline-chart. columnId is the timerange column the drag-to-zoom writes to. Your endpoint has to compute meta.chartData itself: with Drizzle, run one bucketed query in the route from handler.execute()'s result.scope (range, bucketMs, where); for rows in memory, bucketChartData from @/lib/data-table/chart-data builds it. See https://data-table.openstatus.dev/docs/features"
     },
     {
       "name": "data-table-example-infinite",

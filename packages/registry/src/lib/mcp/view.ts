@@ -54,6 +54,13 @@ export function parseViewUrlOption(viewUrl: string): URL {
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new Error(`viewUrl must be an http(s) URL, got "${viewUrl}"`);
   }
+  // The URL goes into every result an agent sees. The message leaves the
+  // value out for the same reason.
+  if (url.username || url.password) {
+    throw new Error(
+      "viewUrl must not contain a username or password: it is included in every tool result",
+    );
+  }
   return url;
 }
 
@@ -61,12 +68,13 @@ export function parseViewUrlOption(viewUrl: string): URL {
  * The link that opens `base` with `filters` applied. Parameters already on
  * `base` are kept (a page may need one to pick the table). A filter whose
  * name is taken by one of them cannot be put in a link and is left out.
+ * Returns `undefined` when the link would be too long to read back.
  */
 export function buildViewUrl(
   base: URL,
   schema: SchemaDefinition,
   filters: Record<string, unknown>,
-): string {
+): string | undefined {
   const url = new URL(base.href);
   const serialized = serializeState(schema, filters);
   for (const [key, value] of Object.entries(serialized)) {
@@ -76,7 +84,8 @@ export function buildViewUrl(
     if (base.searchParams.has(key)) continue;
     url.searchParams.set(key, value);
   }
-  return url.href;
+  // A link `parseViewLink` would refuse is not worth handing out.
+  return url.href.length > MAX_LINK_LENGTH ? undefined : url.href;
 }
 
 function samePath(a: URL, b: URL): boolean {
@@ -217,4 +226,4 @@ export const VIEW_DESCRIPTION =
 
 /** The `view` parameter's description. */
 export const VIEW_PARAM_DESCRIPTION =
-  "A link to a view of this table: a `viewUrl` from an earlier result, or one a person shares. Its filters and sort are applied; anything in `filters` overrides it per column.";
+  "A link to a view of this table: a `viewUrl` from an earlier result, or one a person shares. Its filters and sort are applied; a value in `filters` replaces the link's for that column. To drop a filter the link has, query with `filters` alone.";

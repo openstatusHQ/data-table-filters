@@ -163,7 +163,7 @@ export function timeColumnKey(
  * What to suggest under a manifest that failed to load.
  *
  * A 401 or 403 is an answer from the endpoint, so the request got through and
- * CORS is not the problem: the page simply has no credentials to send. Any
+ * CORS is not the problem: it wants credentials (401) or refuses access (403). Any
  * other failure against another host is most often a missing CORS header.
  */
 export function manifestErrorHint(
@@ -171,7 +171,11 @@ export function manifestErrorHint(
   externalHost: string | null,
 ): string | undefined {
   if (error instanceof TableManifestAuthError) {
-    return "This page sends no credentials. Serve the table through the data-table-proxy block, which adds the key on the server.";
+    // A 403 is a refusal, not a request for credentials: sending a key the
+    // endpoint does not accept would change nothing.
+    return error.status === 403
+      ? "The endpoint refused access. Check what the account or token is allowed to read."
+      : "This endpoint requires credentials, and this page sends none. Serve the table through the data-table-proxy block, which adds the key on the server.";
   }
   return externalHost
     ? `The request is made from your browser, so ${externalHost} has to allow this origin with CORS headers.`

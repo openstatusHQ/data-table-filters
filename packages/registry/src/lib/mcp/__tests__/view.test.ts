@@ -26,6 +26,13 @@ const schema = createSchema({
 
 const base = parseViewUrlOption("https://app.example.com/logs");
 
+/** A link that is expected to exist: every case here but the too-long one. */
+function link(from: URL, filters: Record<string, unknown>): string {
+  const url = buildViewUrl(from, schema, filters);
+  if (url === undefined) throw new Error("expected a view link");
+  return url;
+}
+
 describe("parseViewUrlOption", () => {
   it("accepts an absolute http(s) URL", () => {
     expect(parseViewUrlOption("https://app.example.com/logs").href).toBe(
@@ -36,6 +43,22 @@ describe("parseViewUrlOption", () => {
 
   it("rejects a relative path, which a person could not open", () => {
     expect(() => parseViewUrlOption("/logs")).toThrow(/absolute URL/);
+  });
+
+  // The URL is in every tool result, so a credential in it would leak.
+  it("rejects a URL carrying a username or password, without echoing it", () => {
+    for (const url of [
+      "https://user:hunter2@app.example.com/logs",
+      "https://token@app.example.com/logs",
+    ]) {
+      expect(() => parseViewUrlOption(url)).toThrow(/username or password/);
+      try {
+        parseViewUrlOption(url);
+      } catch (error) {
+        expect(String(error)).not.toContain("hunter2");
+        expect(String(error)).not.toContain("token@");
+      }
+    }
   });
 
   it("rejects other schemes", () => {
@@ -52,7 +75,7 @@ describe("buildViewUrl", () => {
 
   it("serializes filters and sort the way the page's URL state does", () => {
     const url = new URL(
-      buildViewUrl(base, schema, {
+      link(base, {
         level: ["error", "warn"],
         host: "api.example.com",
         latency: [100, 500],
@@ -71,7 +94,7 @@ describe("buildViewUrl", () => {
 
   it("leaves paging out: it is not part of what a person looks at", () => {
     const url = new URL(
-      buildViewUrl(base, schema, {
+      link(base, {
         host: "x",
         size: 10,
         cursor: "abc",
@@ -85,7 +108,7 @@ describe("buildViewUrl", () => {
     const withTable = parseViewUrlOption(
       "https://app.example.com/tables?manifest=%2Fapi%2Flogs%2Fschema",
     );
-    const url = new URL(buildViewUrl(withTable, schema, { host: "x" }));
+    const url = new URL(link(withTable, { host: "x" }));
     expect(url.searchParams.get("manifest")).toBe("/api/logs/schema");
     expect(url.searchParams.get("host")).toBe("x");
   });
@@ -96,16 +119,28 @@ describe("buildViewUrl", () => {
     const withHost = parseViewUrlOption(
       "https://app.example.com/logs?host=tenant-a",
     );
-    const link = buildViewUrl(withHost, schema, {
+    const built = link(withHost, {
       host: "api.example.com",
       level: ["error"],
     });
-    expect(new URL(link).searchParams.get("host")).toBe("tenant-a");
-    expect(parseViewLink(link, withHost, schema)).toEqual({
+    expect(new URL(built).searchParams.get("host")).toBe("tenant-a");
+    expect(parseViewLink(built, withHost, schema)).toEqual({
       level: ["error"],
     });
     expect(parseViewLink("?host=x&level=warn", withHost, schema)).toEqual({
       level: ["warn"],
+    });
+  });
+
+  // `parseViewLink` refuses a link over the limit, so one is never built.
+  it("returns no link when it would be too long to read back", () => {
+    expect(
+      buildViewUrl(base, schema, { host: "a".repeat(5000) }),
+    ).toBeUndefined();
+    const fits = buildViewUrl(base, schema, { host: "a".repeat(100) });
+    expect(fits).toBeDefined();
+    expect(parseViewLink(fits!, base, schema)).toEqual({
+      host: "a".repeat(100),
     });
   });
 
@@ -124,9 +159,7 @@ describe("parseViewLink", () => {
       date: [new Date(1700000000000), new Date(1700003600000)],
       sort: { id: "date", desc: false },
     };
-    expect(
-      parseViewLink(buildViewUrl(base, schema, filters), base, schema),
-    ).toEqual(filters);
+    expect(parseViewLink(link(base, filters), base, schema)).toEqual(filters);
   });
 
   it("accepts a bare query string", () => {

@@ -353,6 +353,16 @@ describe("createTableMCPHandler", () => {
       expect(mockGetData).not.toHaveBeenCalled();
     });
 
+    it("leaves the link out when it would be too long to pass back", async () => {
+      const result = await queryTable(viewHandler(), {
+        filters: { host: "a".repeat(5000) },
+      });
+      const output = JSON.parse(result.content[0].text);
+      expect(result.isError).toBeUndefined();
+      expect(output.rows).toHaveLength(2);
+      expect("viewUrl" in output).toBe(false);
+    });
+
     it("rejects a relative viewUrl when the handler is created", () => {
       expect(() =>
         createTableMCPHandler({

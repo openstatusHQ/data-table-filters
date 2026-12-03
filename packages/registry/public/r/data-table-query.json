@@ -38,6 +38,6 @@
       "type": "registry:lib"
     }
   ],
-  "docs": "Create the query options once: createDataTableQueryOptions({ queryKeyPrefix: \"my-table\", apiEndpoint: \"/my-table/api\", searchParamsSerializer }) from @/lib/data-table, and pass the result to useInfiniteQuery. It expects a same-origin endpoint answering SuperJSON with a millisecond-timestamp cursor; for any other API pass transport (base URL, headers, parseResponse) and a pagination strategy. See https://data-table.openstatus.dev/docs/data-fetching",
+  "docs": "Create the factory once: const dataOptions = createDataTableQueryOptions({ queryKeyPrefix: \"my-table\", apiEndpoint: \"/my-table/api\", searchParamsSerializer }) from @/lib/data-table. It returns a function: call it with the current filter state, useInfiniteQuery(dataOptions(search)). It expects a same-origin endpoint answering SuperJSON with a millisecond-timestamp cursor; for any other API pass transport (base URL, headers, parseResponse) and a pagination strategy. See https://data-table.openstatus.dev/docs/data-fetching",
   "type": "registry:block"
 }
