@@ -239,7 +239,14 @@ describe.skipIf(!enabled)("registry install", () => {
 
         const notes = join(dirname(table!), "AGENTS.md");
         expect(installed).toContain(notes);
-        expect(readFileSync(join(project, notes), "utf8")).toBe(
+        // The harness points the registry's production URLs at its local
+        // copy before installing; undo that one rewrite, then nothing else
+        // may differ.
+        expect(
+          readFileSync(join(project, notes), "utf8")
+            .split(`${localRegistry.dir}/`)
+            .join("https://data-table.openstatus.dev/r/"),
+        ).toBe(
           readFileSync(
             join(here, "../src/components/data-table/AGENTS.md"),
             "utf8",
