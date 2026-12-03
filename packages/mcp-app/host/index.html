@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>MCP Apps test host</title>
+    <style>
+      body {
+        font:
+          14px system-ui,
+          sans-serif;
+        margin: 16px;
+      }
+      form {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      input {
+        flex: 1;
+        font: inherit;
+        padding: 4px 8px;
+      }
+      iframe {
+        width: 100%;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+      }
+      pre {
+        white-space: pre-wrap;
+        color: #b00;
+      }
+    </style>
+  </head>
+  <body>
+    <form id="form">
+      <input id="endpoint" value="/mcp" aria-label="MCP endpoint" />
+      <input
+        id="args"
+        value='{"filters":{}}'
+        aria-label="query_table arguments"
+      />
+      <select id="theme" aria-label="Theme">
+        <option>light</option>
+        <option>dark</option>
+      </select>
+      <button>Call query_table</button>
+    </form>
+    <pre id="log"></pre>
+    <div id="frame"></div>
+    <script type="module" src="./host.ts"></script>
+  </body>
+</html>

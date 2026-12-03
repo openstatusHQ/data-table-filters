@@ -254,18 +254,19 @@ The parsed manifest is cached in module memory for `manifestTtlMs` (five
 minutes by default; `0` fetches it on every request). A failed fetch is not
 cached.
 
-| Option          | Type                                                               | Default                         | Description                                                                                 |
-| --------------- | ------------------------------------------------------------------ | ------------------------------- | ------------------------------------------------------------------------------------------- |
-| `manifestUrl`   | `string`                                                           | —                               | Endpoint that serves the table manifest                                                     |
-| `dataUrl`       | `string`                                                           | `manifestUrl` without `/schema` | Endpoint that serves rows                                                                   |
-| `headers`       | `HeadersInit \| (() => HeadersInit \| Promise<HeadersInit>)`       | —                               | Sent upstream only (may be async)                                                           |
-| `authorize`     | `(request) => boolean \| Response \| Promise<boolean \| Response>` | —                               | Runs first; `false` → 401, a `Response` is returned as-is. **Without it the route is open** |
-| `description`   | `string`                                                           | —                               | Prepended to the generated tool description                                                 |
-| `name`          | `string`                                                           | `"data-table"`                  | MCP server name in `serverInfo`                                                             |
-| `viewUrl`       | `string`                                                           | —                               | Absolute URL of the page that shows this table. Enables [shared views](#shared-views)       |
-| `manifestTtlMs` | `number`                                                           | `300000`                        | How long the parsed manifest is cached                                                      |
-| `onWarning`     | `(message: string) => void`                                        | —                               | Called with anything the parser dropped                                                     |
-| `fetch`         | `typeof fetch`                                                     | global `fetch`                  | Swappable `fetch`                                                                           |
+| Option          | Type                                                               | Default                         | Description                                                                                                      |
+| --------------- | ------------------------------------------------------------------ | ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `manifestUrl`   | `string`                                                           | —                               | Endpoint that serves the table manifest                                                                          |
+| `dataUrl`       | `string`                                                           | `manifestUrl` without `/schema` | Endpoint that serves rows                                                                                        |
+| `headers`       | `HeadersInit \| (() => HeadersInit \| Promise<HeadersInit>)`       | —                               | Sent upstream only (may be async)                                                                                |
+| `authorize`     | `(request) => boolean \| Response \| Promise<boolean \| Response>` | —                               | Runs first; `false` → 401, a `Response` is returned as-is. **Without it the route is open**                      |
+| `description`   | `string`                                                           | —                               | Prepended to the generated tool description                                                                      |
+| `name`          | `string`                                                           | `"data-table"`                  | MCP server name in `serverInfo`                                                                                  |
+| `viewUrl`       | `string`                                                           | —                               | Absolute URL of the page that shows this table. Enables [shared views](#shared-views)                            |
+| `app`           | `TableMCPApp`                                                      | —                               | `tableApp` from the `data-table-mcp-app` block. Draws results as [the table in the chat](#the-table-in-the-chat) |
+| `manifestTtlMs` | `number`                                                           | `300000`                        | How long the parsed manifest is cached                                                                           |
+| `onWarning`     | `(message: string) => void`                                        | —                               | Called with anything the parser dropped                                                                          |
+| `fetch`         | `typeof fetch`                                                     | global `fetch`                  | Swappable `fetch`                                                                                                |
 
 ## Config
 
@@ -389,6 +390,59 @@ tool. A few rules keep it predictable:
 - `viewUrl` must not contain a username or password: it is part of every
   result.
 - Without `viewUrl` there is no `view` parameter and no link in the results.
+
+## The table in the chat
+
+In hosts that support [MCP Apps](https://modelcontextprotocol.io/extensions/apps)
+(Claude among them), a `query_table` result can open as the table itself
+rather than as JSON the agent summarizes. It starts with the filters the
+agent queried, and the person keeps going from there: change filters, sort,
+scroll for more, open a row.
+
+```bash
+npx shadcn@latest add @data-table-filters/data-table-mcp-app
+```
+
+```ts
+import { createTableMCPHandlerFromManifest } from "@/lib/mcp";
+import { tableApp } from "@/lib/mcp-app";
+
+const handler = createTableMCPHandlerFromManifest({
+  manifestUrl: "https://api.example.com/orders/schema",
+  app: tableApp,
+  authorize: async () => !!(await getSession()),
+});
+```
+
+How it fits together:
+
+- **One HTML view, served by your route.** `tableApp` holds the table as a
+  single self-contained document (about 1 MB, 300 KB gzipped). The route
+  serves it as the `ui://data-table/table.html` resource, and `query_table`
+  points at it. The host fetches it once and renders it in a sandboxed
+  iframe.
+- **No network in the browser.** The iframe cannot reach your API, so every
+  page it loads is a call to `table_page`, a tool only the view can call.
+  Your route forwards it to the data endpoint with the server's `headers`,
+  keeping only the table's own columns and the list parameters (`cursor`,
+  `size`, `direction`, `sort`). The view reads the manifest through
+  `table_manifest` the same way.
+- **The agent's result is unchanged.** The model still reads the same text.
+  The view gets the same result as `structuredContent`, plus `viewSearch`,
+  the query string it starts from.
+- **Other hosts are unaffected.** A host without MCP Apps shows the text
+  result. Some of them list `table_page` and `table_manifest` as ordinary
+  tools; their descriptions tell agents to use `query_table`.
+
+Only `createTableMCPHandlerFromManifest` takes `app`: the view pages through
+the upstream list endpoint, which `createTableMCPHandler`'s `getData` does
+not provide. The view picks its pagination from the manifest: a timestamp
+cursor when the endpoint declares `backwardPagination`, otherwise the cursor
+it is given, sent back untouched.
+
+To try it without a host, run `pnpm --filter @dtf/mcp-app host` in this
+repository: a minimal MCP Apps host that calls `query_table` on a route and
+renders the result the way a host would.
 
 ## Connecting Clients
 

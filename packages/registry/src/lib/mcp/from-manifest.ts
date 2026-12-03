@@ -26,6 +26,20 @@ import type { SchemaJSON } from "@dtf/registry/lib/table-schema/types";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import SuperJSON from "superjson";
 import { z, type ZodTypeAny } from "zod";
+import {
+  appOnlyToolMeta,
+  MCP_APP_MIME_TYPE,
+  pageSearchParams,
+  pageUrl,
+  TABLE_MANIFEST_DESCRIPTION,
+  TABLE_MANIFEST_TOOL,
+  TABLE_PAGE_DESCRIPTION,
+  TABLE_PAGE_TOOL,
+  TABLE_VIEW_URI,
+  TablePageError,
+  viewSearch,
+  viewToolMeta,
+} from "./app";
 import { deserializeFilters } from "./deserialize";
 import { schemaToZod } from "./schema-to-zod";
 import { methodNotAllowed, serveStateless } from "./server";
@@ -385,6 +399,89 @@ export function createTableMCPHandlerFromManifest(
     return payload as ListPayload;
   }
 
+  /**
+   * One page for the view, passed through as the upstream sent it: the view
+   * reads it with the same parser a browser table would. Only the status is
+   * kept from a failed response, never its body.
+   */
+  async function fetchPage(
+    tool: ManifestTool,
+    search: string,
+  ): Promise<{ status: number; body?: string }> {
+    const url = pageUrl(dataUrl, pageSearchParams(search, tool.filterSchema));
+    let response: Response;
+    try {
+      response = await doFetch(url, {
+        headers: await resolveHeaders(config.headers),
+      });
+    } catch {
+      throw new UpstreamError("Could not reach the upstream data endpoint.");
+    }
+    if (!response.ok) return { status: response.status };
+    return { status: response.status, body: await response.text() };
+  }
+
+  function registerApp(server: McpServer, tool: ManifestTool, html: string) {
+    server.registerResource(
+      "table-view",
+      TABLE_VIEW_URI,
+      { mimeType: MCP_APP_MIME_TYPE, description: "The table, drawn in chat." },
+      async () => ({
+        contents: [
+          { uri: TABLE_VIEW_URI, mimeType: MCP_APP_MIME_TYPE, text: html },
+        ],
+      }),
+    );
+
+    server.registerTool(
+      TABLE_MANIFEST_TOOL,
+      {
+        description: TABLE_MANIFEST_DESCRIPTION,
+        inputSchema: {},
+        _meta: appOnlyToolMeta(),
+      },
+      async () => ({
+        content: [{ type: "text" as const, text: "The table manifest." }],
+        structuredContent: { manifest: tool.manifest },
+      }),
+    );
+
+    server.registerTool(
+      TABLE_PAGE_TOOL,
+      {
+        description: TABLE_PAGE_DESCRIPTION,
+        inputSchema: {
+          search: z
+            .string()
+            .describe("The list request's query string, e.g. `?level=error`."),
+        },
+        _meta: appOnlyToolMeta(),
+      },
+      async ({ search }) => {
+        try {
+          const page = await fetchPage(tool, search);
+          return {
+            content: [{ type: "text" as const, text: `HTTP ${page.status}` }],
+            structuredContent: page,
+          };
+        } catch (e) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text:
+                  e instanceof UpstreamError || e instanceof TablePageError
+                    ? e.message
+                    : "The upstream request failed.",
+              },
+            ],
+            isError: true,
+          };
+        }
+      },
+    );
+  }
+
   function buildServer(tool: ManifestTool): McpServer {
     const server = new McpServer({
       name: config.name ?? "data-table",
@@ -392,16 +489,19 @@ export function createTableMCPHandlerFromManifest(
     });
     const { capabilities } = tool.manifest;
 
-    server.tool(
+    server.registerTool(
       "query_table",
-      tool.description,
       {
-        filters: tool.filtersZod.optional(),
-        format: z.enum(tool.formats).default("json"),
-        // Only offered when there is a page to link to.
-        ...(viewBase
-          ? { view: z.string().optional().describe(VIEW_PARAM_DESCRIPTION) }
-          : {}),
+        description: tool.description,
+        inputSchema: {
+          filters: tool.filtersZod.optional(),
+          format: z.enum(tool.formats).default("json"),
+          // Only offered when there is a page to link to.
+          ...(viewBase
+            ? { view: z.string().optional().describe(VIEW_PARAM_DESCRIPTION) }
+            : {}),
+        },
+        ...(config.app ? { _meta: viewToolMeta() } : {}),
       },
       async (args) => {
         const { format } = args;
@@ -461,6 +561,15 @@ export function createTableMCPHandlerFromManifest(
                 };
           return {
             content: [{ type: "text" as const, text: JSON.stringify(output) }],
+            // The same result for the view, plus where it starts from.
+            ...(config.app
+              ? {
+                  structuredContent: {
+                    ...output,
+                    viewSearch: viewSearch(tool.filterSchema, asked),
+                  },
+                }
+              : {}),
           };
         } catch (e) {
           return {
@@ -478,6 +587,7 @@ export function createTableMCPHandlerFromManifest(
         }
       },
     );
+    if (config.app) registerApp(server, tool, config.app.html);
     return server;
   }
 

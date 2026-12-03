@@ -3,7 +3,7 @@ name: data-table-filters
 description: >
   Install and extend data-table-filters — a React data table system with faceted filters
   (checkbox, input, slider, timerange), sorting, infinite scroll, virtualization, and BYOS
-  state management. Delivered as 16 shadcn registry blocks installable via
+  state management. Delivered as 17 shadcn registry blocks installable via
   `npx shadcn@latest add`. Use when: (1) installing data-table-filters from the shadcn
   registry, (2) adding extension blocks (command palette, AI filters, cell renderers, sheet panel,
   store adapters, schema system, Drizzle helpers, query layer), (3) configuring store
@@ -39,6 +39,7 @@ Install any block via `npx shadcn@latest add @data-table-filters/<block>`. The C
 | **data-table-query**             | `@data-table-filters/data-table-query`             | React Query infinite query integration                                                                                     |
 | **data-table-filter-command-ai** | `@data-table-filters/data-table-filter-command-ai` | AI-powered natural language → filter inference (provider-agnostic)                                                         |
 | **data-table-mcp**               | `@data-table-filters/data-table-mcp`               | MCP server endpoint for AI agents (stateless, serverless-compatible)                                                       |
+| **data-table-mcp-app**           | `@data-table-filters/data-table-mcp-app`           | Draws query results as the full table inside MCP Apps hosts such as Claude (requires mcp)                                  |
 | **data-table-actions**           | `@data-table-filters/data-table-actions`           | Row and bulk actions rendered from server metadata (requires drizzle)                                                      |
 | **data-table-remote**            | `@data-table-filters/data-table-remote`            | Headless table driven by an endpoint's manifest — schema, capabilities, row identity                                       |
 | **data-table-proxy**             | `@data-table-filters/data-table-proxy`             | Same-origin route handler that adds an upstream API key server-side, for a key-protected endpoint                          |

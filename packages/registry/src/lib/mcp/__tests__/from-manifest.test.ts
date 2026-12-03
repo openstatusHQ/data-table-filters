@@ -831,4 +831,159 @@ describe("createTableMCPHandlerFromManifest", () => {
       );
     });
   });
+
+  describe("MCP Apps view", () => {
+    const app = { html: "<!doctype html><title>table</title>" };
+
+    function page(handler: Handler, search: string) {
+      return call(handler, "tools/call", {
+        name: "table_page",
+        arguments: { search },
+      });
+    }
+
+    it("adds nothing without the app option", async () => {
+      const { handler } = setup();
+      const tools = await listTools(handler);
+      expect(tools.map((t: { name: string }) => t.name)).toEqual([
+        "query_table",
+      ]);
+      expect(tools[0]._meta).toBeUndefined();
+      const { body } = await query(handler, {});
+      expect(body.result.structuredContent).toBeUndefined();
+      // No resource registered: the server does not offer resources at all.
+      const resources = await call(handler, "resources/list");
+      expect(resources.body.error.code).toBe(-32601);
+    });
+
+    it("points query_table at the view and hides the view's tools from the model", async () => {
+      const { handler } = setup(undefined, { app });
+      const tools = await listTools(handler);
+      const byName = Object.fromEntries(
+        tools.map((t: { name: string }) => [t.name, t]),
+      );
+      expect(byName.query_table._meta).toEqual({
+        ui: { resourceUri: "ui://data-table/table.html" },
+        "ui/resourceUri": "ui://data-table/table.html",
+      });
+      expect(byName.table_manifest._meta).toEqual({
+        ui: { visibility: ["app"] },
+      });
+      expect(byName.table_page._meta).toEqual({ ui: { visibility: ["app"] } });
+    });
+
+    it("serves the view as an MCP Apps resource", async () => {
+      const { handler } = setup(undefined, { app });
+      const list = await call(handler, "resources/list");
+      expect(list.body.result.resources).toEqual([
+        expect.objectContaining({
+          uri: "ui://data-table/table.html",
+          mimeType: "text/html;profile=mcp-app",
+        }),
+      ]);
+      const read = await call(handler, "resources/read", {
+        uri: "ui://data-table/table.html",
+      });
+      expect(read.body.result.contents).toEqual([
+        {
+          uri: "ui://data-table/table.html",
+          mimeType: "text/html;profile=mcp-app",
+          text: app.html,
+        },
+      ]);
+    });
+
+    it("gives the view the result and the query string it starts from", async () => {
+      const { handler } = setup(undefined, { app });
+      const { body } = await query(handler, {
+        filters: { level: ["error"], size: 5, cursor: 1700000000000 },
+      });
+      const structured = body.result.structuredContent;
+      expect(structured.rows).toHaveLength(2);
+      expect(structured.total).toBe(2);
+      // Paging is the view's own.
+      expect(structured.viewSearch).toBe("?level=error");
+      // The model still reads the text, unchanged.
+      const text = JSON.parse(body.result.content[0].text);
+      expect(text).not.toHaveProperty("viewSearch");
+      expect(text.rows).toHaveLength(2);
+    });
+
+    it("hands the view the manifest", async () => {
+      const { handler } = setup(undefined, { app });
+      const { body } = await call(handler, "tools/call", {
+        name: "table_manifest",
+        arguments: {},
+      });
+      expect(body.result.structuredContent.manifest).toEqual(
+        JSON.parse(JSON.stringify(manifestWith(FULL))),
+      );
+    });
+
+    it("passes a page through as the upstream sent it, with the server's headers", async () => {
+      const { handler, fetchMock } = setup(undefined, { app });
+      const { body } = await page(handler, "?level=error&cursor=42&size=10");
+      expect(body.result.structuredContent).toEqual({
+        status: 200,
+        body: JSON.stringify(listBody),
+      });
+      const url = dataCall(fetchMock);
+      expect(url.origin + url.pathname).toBe(DATA_URL);
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        level: "error",
+        cursor: "42",
+        size: "10",
+      });
+      const init = fetchMock.mock.calls.at(-1)![1]!;
+      expect(new Headers(init.headers).get("x-api-key")).toBe(SECRET);
+    });
+
+    it("forwards only the table's columns and the list parameters", async () => {
+      const { handler, fetchMock } = setup(undefined, { app });
+      await page(handler, "level=warn&tenant=other&debug=1&sort=latency.desc");
+      expect(Object.fromEntries(dataCall(fetchMock).searchParams)).toEqual({
+        level: "warn",
+        sort: "latency.desc",
+      });
+    });
+
+    it("keeps the status of a failed page and drops its body", async () => {
+      const { handler } = setup({ listStatus: 401 }, { app });
+      const { text, body } = await page(handler, "");
+      expect(body.result.structuredContent).toEqual({ status: 401 });
+      expect(text).not.toContain(SECRET);
+    });
+
+    it("refuses an overlong page request", async () => {
+      const { handler, fetchMock } = setup(undefined, { app });
+      const { body } = await page(handler, `?host=${"x".repeat(5000)}`);
+      expect(body.result.isError).toBe(true);
+      expect(body.result.content[0].text).toBe("The page request is too long.");
+      expect(
+        fetchMock.mock.calls.filter(
+          ([u]) => !String(u).startsWith(MANIFEST_URL),
+        ),
+      ).toHaveLength(0);
+    });
+
+    it("reports an unreachable upstream without details", async () => {
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).startsWith(MANIFEST_URL)) {
+          return new Response(JSON.stringify(manifestWith(FULL)));
+        }
+        throw new Error(`connect ECONNREFUSED ${SECRET}`);
+      });
+      const handler = createTableMCPHandlerFromManifest({
+        manifestUrl: MANIFEST_URL,
+        fetch: fetchMock as unknown as typeof fetch,
+        app,
+      });
+      const { text, body } = await page(handler, "");
+      expect(body.result.isError).toBe(true);
+      expect(body.result.content[0].text).toBe(
+        "Could not reach the upstream data endpoint.",
+      );
+      expect(text).not.toContain(SECRET);
+    });
+  });
 });

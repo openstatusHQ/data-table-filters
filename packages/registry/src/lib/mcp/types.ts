@@ -3,6 +3,7 @@ import type {
   InferSchemaType,
   SchemaDefinition,
 } from "@dtf/registry/lib/store/schema";
+import type { TableMCPApp } from "./app";
 
 export interface GetDataOptions<T extends SchemaDefinition> {
   filters: Partial<InferSchemaType<T>>;
@@ -55,6 +56,14 @@ export interface TableMCPManifestConfig {
    * nuqs adapter does).
    */
   viewUrl?: string;
+  /**
+   * Render the table inside the chat in hosts that support MCP Apps (Claude
+   * among them): pass `tableApp` from the `data-table-mcp-app` block. The view
+   * pages and filters through this route, with these `headers`; nothing in
+   * the browser talks to the upstream. Hosts without MCP Apps keep getting the
+   * text result.
+   */
+  app?: TableMCPApp;
   /**
    * How long the parsed manifest is kept in module memory. Defaults to five
    * minutes; `0` fetches it on every request.

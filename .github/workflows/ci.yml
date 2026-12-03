@@ -122,3 +122,25 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm prettier --check .
+
+  # The table view for MCP Apps hosts ships as a generated string in the
+  # registry. Rebuild it to prove the committed copy matches its source, then
+  # run it in a real browser inside a sandboxed iframe, the way a host does.
+  mcp-app:
+    name: MCP App view
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @dtf/mcp-app build:view
+      - name: The committed view matches its source
+        run: |
+          git diff --exit-code -- packages/registry/src/lib/mcp-app/table-view-html.ts \
+            || (echo "Run: pnpm --filter @dtf/mcp-app build:view, and commit the result" && exit 1)
+      - run: pnpm --filter @dtf/mcp-app exec playwright install --with-deps chromium
+      - run: pnpm --filter @dtf/mcp-app e2e

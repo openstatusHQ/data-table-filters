@@ -1,0 +1,20 @@
+{
+  "extends": "@dtf/tsconfig/base.json",
+  "compilerOptions": {
+    "types": ["vite/client"],
+    "paths": {
+      "@dtf/registry/*": ["../registry/src/*"]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "host/**/*.ts",
+    "e2e/**/*.ts",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "vitest.e2e.config.ts",
+    "../registry/src/react-table.d.ts"
+  ],
+  "exclude": ["node_modules", "dist"]
+}

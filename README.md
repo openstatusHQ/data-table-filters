@@ -87,6 +87,7 @@ From `create-next-app` to a green `next build` this takes about 30 seconds on a 
 | `data-table-query`             | `@data-table-filters/data-table-query`             | React Query infinite query integration                                                                                     |
 | `data-table-filter-command-ai` | `@data-table-filters/data-table-filter-command-ai` | AI-powered natural language → filter inference                                                                             |
 | `data-table-mcp`               | `@data-table-filters/data-table-mcp`               | MCP server endpoint for AI agents                                                                                          |
+| `data-table-mcp-app`           | `@data-table-filters/data-table-mcp-app`           | Draws `query_table` results as the table itself inside MCP Apps hosts such as Claude                                       |
 | `data-table-actions`           | `@data-table-filters/data-table-actions`           | Row and bulk actions rendered from server metadata                                                                         |
 | `data-table-remote`            | `@data-table-filters/data-table-remote`            | Headless table that renders from an API endpoint's manifest                                                                |
 | `data-table-proxy`             | `@data-table-filters/data-table-proxy`             | Same-origin route that adds an upstream API key server-side, so it never reaches the browser                               |
