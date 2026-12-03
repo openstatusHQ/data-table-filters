@@ -46,6 +46,26 @@ export function viewToolMeta(): Record<string, unknown> {
   };
 }
 
+/**
+ * `_meta` for the view resource: it needs no origin at all. Hosts build the
+ * iframe's Content-Security-Policy from this, so empty lists mean no
+ * requests, no outside scripts, styles or images, and no nested frames,
+ * whatever the host's default would have been. The view is one inline
+ * document and reaches its data only through the host.
+ */
+export function viewResourceMeta(): Record<string, unknown> {
+  return {
+    ui: {
+      csp: {
+        connectDomains: [],
+        resourceDomains: [],
+        frameDomains: [],
+        baseUriDomains: [],
+      },
+    },
+  };
+}
+
 /** `_meta` for a tool only the view calls. */
 export function appOnlyToolMeta(): Record<string, unknown> {
   return { ui: { visibility: ["app"] } };
@@ -68,10 +88,12 @@ export class TablePageError extends Error {
  * dropped; `sort` must name a sortable column, `size` must be a positive
  * integer and `direction` must be `next` or `prev`. The cursor is passed
  * through as it came: the server sent it, and only the endpoint knows what
- * it means. Anything else is dropped, including `uuid` and `live`, which the
- * table never sends. The upstream request carries the server's credentials,
- * and an endpoint may read other parameters (a tenant, a debug flag) that no
- * caller should set.
+ * it means (only the length of the whole request is capped). Anything else
+ * is dropped. `uuid` and `live`, which the table never sends, are dropped
+ * because `schema` cannot hold them: `deriveManifestTool` removes the
+ * filter of any column named after a reserved parameter. The upstream
+ * request carries the server's credentials, and an endpoint may read other
+ * parameters (a tenant, a debug flag) that no caller should set.
  */
 export function pageSearchParams(
   search: string,

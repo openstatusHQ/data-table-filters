@@ -37,6 +37,7 @@ import {
   TABLE_PAGE_TOOL,
   TABLE_VIEW_URI,
   TablePageError,
+  viewResourceMeta,
   viewSearch,
   viewToolMeta,
 } from "./app";
@@ -433,7 +434,12 @@ export function createTableMCPHandlerFromManifest(
       { mimeType: MCP_APP_MIME_TYPE, description: "The table, drawn in chat." },
       async () => ({
         contents: [
-          { uri: TABLE_VIEW_URI, mimeType: MCP_APP_MIME_TYPE, text: html },
+          {
+            uri: TABLE_VIEW_URI,
+            mimeType: MCP_APP_MIME_TYPE,
+            text: html,
+            _meta: viewResourceMeta(),
+          },
         ],
       }),
     );

@@ -889,6 +889,17 @@ describe("createTableMCPHandlerFromManifest", () => {
           uri: "ui://data-table/table.html",
           mimeType: "text/html;profile=mcp-app",
           text: app.html,
+          // No origin at all: hosts turn this into the iframe's CSP.
+          _meta: {
+            ui: {
+              csp: {
+                connectDomains: [],
+                resourceDomains: [],
+                frameDomains: [],
+                baseUriDomains: [],
+              },
+            },
+          },
         },
       ]);
     });
@@ -936,6 +947,19 @@ describe("createTableMCPHandlerFromManifest", () => {
       });
       const init = fetchMock.mock.calls.at(-1)![1]!;
       expect(new Headers(init.headers).get("x-api-key")).toBe(SECRET);
+    });
+
+    it("never forwards uuid or live, even when a column is named after one", async () => {
+      const manifest = JSON.parse(JSON.stringify(manifestWith(FULL)));
+      const level = manifest.schema.columns.find(
+        (column: { key: string }) => column.key === "level",
+      );
+      manifest.schema.columns.push({ ...level, key: "uuid" });
+      const { handler, fetchMock } = setup({ manifest }, { app });
+      await page(handler, "?level=warn&uuid=row-1&live=true");
+      expect(Object.fromEntries(dataCall(fetchMock).searchParams)).toEqual({
+        level: "warn",
+      });
     });
 
     it("forwards only the table's columns and the list parameters", async () => {

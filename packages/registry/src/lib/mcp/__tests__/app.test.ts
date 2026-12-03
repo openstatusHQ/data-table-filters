@@ -6,6 +6,7 @@ import {
   pageUrl,
   TABLE_VIEW_URI,
   TablePageError,
+  viewResourceMeta,
   viewSearch,
   viewToolMeta,
 } from "../app";
@@ -24,6 +25,19 @@ describe("tool metadata", () => {
     expect(viewToolMeta()).toEqual({
       ui: { resourceUri: TABLE_VIEW_URI },
       "ui/resourceUri": TABLE_VIEW_URI,
+    });
+  });
+
+  it("declares that the view needs no origin at all", () => {
+    expect(viewResourceMeta()).toEqual({
+      ui: {
+        csp: {
+          connectDomains: [],
+          resourceDomains: [],
+          frameDomains: [],
+          baseUriDomains: [],
+        },
+      },
     });
   });
 

@@ -421,13 +421,16 @@ How it fits together:
   serves it as the `ui://data-table/table.html` resource, and `query_table`
   points at it. The host fetches it once and renders it in a sandboxed
   iframe.
-- **No network in the browser.** The iframe cannot reach your API, so every
-  page it loads is a call to `table_page`, a tool only the view can call.
+- **No network in the browser.** The resource declares an empty
+  Content-Security-Policy (`_meta.ui.csp` with no allowed origins), so the
+  host lets the iframe reach nothing. Every page it loads is a call to
+  `table_page`, a tool only the view can call.
   Your route forwards it to the data endpoint with the server's `headers`.
   The request is rebuilt first: each column value goes through the table's
   own parser, `sort` must name a sortable column, `size` must be a positive
   integer and `direction` must be `next` or `prev`; the `cursor` is passed
-  through as the endpoint sent it. Nothing else the view sends is
+  through as the endpoint sent it, so your endpoint must treat it as
+  untrusted input, as it already does for the table in your app. Nothing else the view sends is
   forwarded, `uuid` and `live` included; a query string you put on
   `dataUrl` yourself is kept. The view reads the manifest through
   `table_manifest` the same way.
