@@ -46,5 +46,6 @@
       "type": "registry:component"
     }
   ],
+  "docs": "Pass it as the table's sheetSlot: <DataTableInfinite sheetSlot={<DataTableSheetDetails title=\"Details\">...</DataTableSheetDetails>} />. Build the body from generateSheetFields(tableSchema.definition) rather than by hand: a SheetField of type \"readonly\" gets no filter dropdown. See https://data-table.openstatus.dev/docs/ui-components",
   "type": "registry:block"
 }

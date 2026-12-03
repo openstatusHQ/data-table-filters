@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import registry from "../registry.json";
 import {
@@ -31,6 +32,7 @@ import {
  * `REGISTRY_E2E=1 pnpm --filter @dtf/registry test`.
  */
 const enabled = process.env.REGISTRY_E2E === "1";
+const here = dirname(fileURLToPath(import.meta.url));
 
 const CORE = ["data-table"];
 const LARGE_TABLE = [
@@ -223,6 +225,33 @@ describe.skipIf(!enabled)("registry install", () => {
             ...after.keys(),
           ]),
         ).toEqual([]);
+      });
+
+      // The core block ships a short AGENTS.md for coding agents. It is the
+      // one file here that is not code, so it is the one the CLI could
+      // rewrite or misplace: it has to arrive next to the components it
+      // describes, byte for byte.
+      it("installs the agent notes beside the components, unchanged", () => {
+        const table = installed.find((path) =>
+          path.endsWith("components/data-table/data-table-infinite.tsx"),
+        );
+        expect(table, "the core block's table component").toBeDefined();
+
+        const notes = join(dirname(table!), "AGENTS.md");
+        expect(installed).toContain(notes);
+        // The harness points the registry's production URLs at its local
+        // copy before installing; undo that one rewrite, then nothing else
+        // may differ.
+        expect(
+          readFileSync(join(project, notes), "utf8")
+            .split(`${localRegistry.dir}/`)
+            .join("https://data-table.openstatus.dev/r/"),
+        ).toBe(
+          readFileSync(
+            join(here, "../src/components/data-table/AGENTS.md"),
+            "utf8",
+          ),
+        );
       });
 
       it("writes nothing outside the directories the aliases point at", () => {

@@ -22,6 +22,14 @@ export interface TableMCPConfig<
   getData: (options: GetDataOptions<T>) => Promise<GetDataResult<R>>;
   description: string;
   name?: string;
+  /**
+   * The page in your app where people see this table, as an absolute URL
+   * (`https://app.example.com/logs`). When set, every result carries a
+   * `viewUrl` that opens that page with the same filters, and the tool takes
+   * a `view` link back. The page must keep its filter state in the URL (the
+   * nuqs adapter does).
+   */
+  viewUrl?: string;
 }
 
 export interface TableMCPManifestConfig {
@@ -39,6 +47,14 @@ export interface TableMCPManifestConfig {
   description?: string;
   /** MCP server name in `serverInfo`. Defaults to `"data-table"`. */
   name?: string;
+  /**
+   * The page in your app where people see this table, as an absolute URL
+   * (`https://app.example.com/logs`). When set, every result carries a
+   * `viewUrl` that opens that page with the same filters, and the tool takes
+   * a `view` link back. The page must keep its filter state in the URL (the
+   * nuqs adapter does).
+   */
+  viewUrl?: string;
   /**
    * How long the parsed manifest is kept in module memory. Defaults to five
    * minutes; `0` fetches it on every request.

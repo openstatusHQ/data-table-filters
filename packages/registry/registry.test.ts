@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 type RegistryFile = { path: string; type: string; target?: string };
 type RegistryItem = {
   name: string;
+  docs?: string;
   files?: RegistryFile[];
   registryDependencies?: string[];
   dependencies?: string[];
@@ -495,4 +496,60 @@ describe("workspace module resolution", () => {
       ).toBe(registry);
     },
   );
+});
+
+// The shadcn CLI prints an item's `docs` after `add`. For an agent that ran
+// the command, that output is the one thing it is certain to read, so every
+// block says how to wire itself up and where the rest is written down.
+describe("post-install notes", () => {
+  const docsDir = resolve(root, "../../apps/web/src/content/docs");
+  const slugs = new Set(
+    readdirSync(docsDir)
+      .filter((file) => file.endsWith(".mdx"))
+      .map((file) => file.replace(/^\d+-/, "").replace(/\.mdx$/, "")),
+  );
+  const DOCS_LINK = /https:\/\/data-table\.openstatus\.dev\/docs\/([\w-]+)/g;
+
+  it.each(items.map((item) => item.name))(
+    "%s prints a wiring step, not only a link",
+    (name) => {
+      const docs = byName.get(name)?.docs ?? "";
+      const withoutLinks = docs.replace(/https?:\/\/\S+/g, "").trim();
+      expect(
+        withoutLinks.length,
+        `${name} needs a \`docs\` string that says what to do after install`,
+      ).toBeGreaterThan(80);
+      // Length alone would pass any long sentence. A wiring step names
+      // something to write: a JSX element, a call, or an import path.
+      expect(
+        /<[A-Z]\w+|\w+\(|@\/[\w/-]+|app\/[\w/[\]-]+/.test(withoutLinks),
+        `${name}: \`docs\` names no component, call or path to wire up`,
+      ).toBe(true);
+    },
+  );
+
+  it("only links to docs pages that exist", () => {
+    const unknown = items.flatMap((item) =>
+      Array.from((item.docs ?? "").matchAll(DOCS_LINK))
+        .map((match) => match[1]!)
+        .filter((slug) => !slugs.has(slug))
+        .map((slug) => `${item.name} → /docs/${slug}`),
+    );
+    expect(unknown).toEqual([]);
+  });
+
+  it("stays short enough to read in a terminal", () => {
+    const long = items
+      .filter((item) => (item.docs ?? "").length > 900)
+      .map((item) => item.name);
+    expect(long).toEqual([]);
+  });
+
+  it("ships the agent notes with the core block and says where they are", () => {
+    const core = byName.get("data-table");
+    const notes = "src/components/data-table/AGENTS.md";
+    expect(core?.files?.map((file) => file.path)).toContain(notes);
+    expect(existsSync(join(root, notes))).toBe(true);
+    expect(core?.docs).toContain("components/data-table/AGENTS.md");
+  });
 });

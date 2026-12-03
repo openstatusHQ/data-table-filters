@@ -65,6 +65,6 @@
       "type": "registry:component"
     }
   ],
-  "docs": "https://data-table.openstatus.dev/docs/actions",
+  "docs": "Declare actions next to the Drizzle handler with createActionHandler({ db, table, filters, columnMapping, idColumn, basePath, actions }). In the list route return actionHandler.annotate(result.data) and meta.actions = actionHandler.descriptors, and add a POST route at <basePath>/[id] that calls actionHandler.execute(id, body, { actor }). On the client wrap the table in <DataTableActionsProvider actions={meta?.actions} getRowId={...} queryKeyPrefix=\"...\"> and add createActionsColumn(). Outcomes are sonner toasts, so mount <Toaster /> once. See https://data-table.openstatus.dev/docs/actions",
   "type": "registry:block"
 }

@@ -115,5 +115,6 @@
       "type": "registry:hook"
     }
   ],
+  "docs": "Define the table once with createTableSchema({ level: col.enum(LEVELS).label(\"Level\").filterable(\"checkbox\"), ... }) from @/lib/table-schema, then derive everything from tableSchema.definition: generateColumns, generateFilterFields, generateSheetFields and generateFilterSchema. In a filter schema use field.string(), not field.string().default(\"\"), which produces phantom filters. See https://data-table.openstatus.dev/docs/table-schema",
   "type": "registry:block"
 }

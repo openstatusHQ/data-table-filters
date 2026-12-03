@@ -29,5 +29,6 @@
       "type": "registry:lib"
     }
   ],
+  "docs": "Two things are required, and missing either fails silently or crashes: <NuqsAdapter> (from nuqs/adapters/next/app) around the root layout, and a <Suspense> boundary around the table. Then const adapter = useNuqsAdapter(schema.definition, { id: \"my-table\" }) from @/lib/store/adapters/nuqs, passed to <DataTableStoreProvider adapter={adapter}>. See https://data-table.openstatus.dev/docs/state-management",
   "type": "registry:block"
 }

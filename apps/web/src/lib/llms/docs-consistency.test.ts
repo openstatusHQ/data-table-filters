@@ -432,3 +432,44 @@ describe("claude code plugin manifests", () => {
     );
   });
 });
+
+// The core block installs a short AGENTS.md next to the components, so the
+// pitfalls travel with the code into the user's repo. It repeats the list in
+// the root AGENTS.md; the two must not drift.
+describe("the agent notes the core block installs", () => {
+  const INSTALLED = "packages/registry/src/components/data-table/AGENTS.md";
+
+  /** The bullets under "Things that bite", with line wrapping removed. */
+  function pitfalls(source: string): string[] {
+    const start = source.indexOf("Things that bite");
+    expect(start).toBeGreaterThan(-1);
+    const rest = source.slice(start).split("\n").slice(1).join("\n");
+    const section = rest.split(/\n(?:#{1,6} |---)/)[0]!;
+    return section
+      .split(/\n- /)
+      .slice(1)
+      .map((bullet) => bullet.replace(/\s+/g, " ").trim());
+  }
+
+  it("lists the same pitfalls as the root AGENTS.md", () => {
+    const root = pitfalls(read("AGENTS.md"));
+    expect(root.length).toBeGreaterThan(0);
+    expect(pitfalls(read(INSTALLED))).toEqual(root);
+  });
+
+  it("points at the docs surfaces an agent can read", () => {
+    const notes = read(INSTALLED);
+    for (const path of [
+      "/api/mcp",
+      "/llms.txt",
+      "/llms-full.txt",
+      "/r/index.md",
+    ]) {
+      expect(notes).toContain(`https://data-table.openstatus.dev${path}`);
+    }
+  });
+
+  it("stays short", () => {
+    expect(read(INSTALLED).split("\n").length).toBeLessThan(60);
+  });
+});

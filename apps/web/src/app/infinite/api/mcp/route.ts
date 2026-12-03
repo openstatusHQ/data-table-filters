@@ -6,6 +6,7 @@ import {
 } from "@/app/infinite/api/helpers";
 import { mock, mockLive } from "@/app/infinite/api/mock";
 import { filterSchema } from "@/app/infinite/filter-schema";
+import { BASE_URL } from "@/lib/metadata/shared-metadata";
 import { createTableMCPHandler } from "@dtf/registry/lib/mcp";
 import type { SchemaDefinition } from "@dtf/registry/lib/store/schema";
 
@@ -18,6 +19,10 @@ const handler = createTableMCPHandler({
   description:
     "Query HTTP request logs with filters for level, method, host, pathname, latency, status, regions, date range, sort, and cursor-based pagination (cursor, size, direction)",
   schema: mcpSchema,
+  // Results link to this page with the same filters applied. Always the
+  // production site, also from a preview or local run: the demo has one
+  // public home, and a link has to open for whoever the agent hands it to.
+  viewUrl: `${BASE_URL}/infinite`,
   getData: async ({ filters }) => {
     const totalData = [...mockLive, ...mock];
     const filtered = tableFilters.apply(totalData, filters);

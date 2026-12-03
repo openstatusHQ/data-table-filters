@@ -45,5 +45,6 @@
       "type": "registry:lib"
     }
   ],
+  "docs": "In the route handler that serves the rows: const handler = createDrizzleHandler({ db, table, filters: defineFilters(tableSchema.definition), columnMapping, cursorColumn: \"date\" }) from @/lib/drizzle. In GET, parse the search params, call const result = await handler.execute(search), and answer with the shape the client reads: SuperJSON.stringify({ data: result.data, meta: { totalRowCount: result.totalRowCount, filterRowCount: result.filterRowCount, facets: result.facets }, prevCursor: result.prevCursor, nextCursor: result.nextCursor }). superjson comes with the data-table-query block; install it yourself if you skip that block. See https://data-table.openstatus.dev/docs/drizzle-orm",
   "type": "registry:block"
 }
