@@ -450,6 +450,12 @@ cursor works: a timestamp, an offset or an opaque token. A `cursor` or
 `size` in the agent's filters is not carried over, and the view has no live
 mode.
 
+To try it in Claude, add one of the demo routes as a custom connector:
+`https://data-table.openstatus.dev/headless/api/orders/mcp` (orders in
+memory) or `https://data-table.openstatus.dev/drizzle/api/mcp` (logs in
+Postgres). Both build the tool from their table's manifest and read rows
+through their own list route in-process.
+
 To try it without a host, run `pnpm --filter @dtf/mcp-app host` in this
 repository: a minimal MCP Apps host that calls `query_table` on a route and
 renders the result the way a host would.

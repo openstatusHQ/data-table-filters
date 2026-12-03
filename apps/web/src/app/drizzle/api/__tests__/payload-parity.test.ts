@@ -12,19 +12,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * The REST route and the MCP route must serialize the same row the same way.
  *
  * Both used to hand-write the inverse of `columnMapping`, and the two copies
- * had already drifted: the MCP one silently dropped `headers`. Nothing in the
- * type system noticed, because each remap produced a fresh object literal whose
- * shape was inferred from itself. Both remaps are now deleted — the handler
- * projects with `columnMapping` — and this suite is what keeps them from being
- * reintroduced one route at a time.
+ * had already drifted: the MCP one silently dropped `headers`. The MCP route
+ * now builds its tool from the table's manifest and reads every row through
+ * the REST route in-process, so there is one projection. This suite keeps it
+ * that way.
  *
  * ## What this covers, and what it does not
  *
  * Both real route modules are invoked end to end: `GET` from `route.ts` with a
  * `NextRequest`, and the MCP `POST` with a JSON-RPC `tools/call`. Only
  * `createDrizzleHandler` is mocked, so everything downstream of the projection
- * — search-param parsing, the percentile pass, SuperJSON encoding, MCP tool
- * dispatch and JSON encoding — is the production code path.
+ * — search-param parsing, the percentile pass, SuperJSON encoding, the
+ * manifest, MCP tool dispatch and JSON encoding — is the production code path.
  *
  * What it does NOT cover is the projection itself: the fixture stands in for
  * what the handler returns, so a bug inside `createDrizzleHandler` would not
@@ -146,10 +145,7 @@ async function fetchRest(): Promise<{ status: number; body: RestPayload }> {
   return { status: response.status, body: SuperJSON.parse<RestPayload>(raw) };
 }
 
-async function fetchMcp(): Promise<{
-  rows: Record<string, unknown>[];
-  total: number;
-}> {
+async function mcp(method: string, params: Record<string, unknown> = {}) {
   const response = await POST(
     new Request("http://localhost/drizzle/api/mcp", {
       method: "POST",
@@ -157,20 +153,23 @@ async function fetchMcp(): Promise<{
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
       },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "query_table", arguments: {} },
-      }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     }),
   );
+  // A JSON-RPC result is whatever the method returns; each caller casts it.
+  return ((await response.json()) as { result: unknown }).result;
+}
 
-  const body = (await response.json()) as {
-    result: { isError?: boolean; content: { text: string }[] };
-  };
-  expect(body.result.isError).toBeFalsy();
-  return JSON.parse(body.result.content[0].text);
+async function fetchMcp(): Promise<{
+  rows: Record<string, unknown>[];
+  total: number;
+}> {
+  const result = (await mcp("tools/call", {
+    name: "query_table",
+    arguments: {},
+  })) as { isError?: boolean; content: { text: string }[] };
+  expect(result.isError).toBeFalsy();
+  return JSON.parse(result.content[0].text);
 }
 
 beforeEach(() => {
@@ -219,14 +218,7 @@ describe("REST and MCP payload parity", () => {
     for (const [index, mcpRow] of mcp.rows.entries()) {
       const restRow = body.data[index] as unknown as Record<string, unknown>;
 
-      // `percentile` is REST-only — it is computed in the REST route after the
-      // handler returns, and the MCP route has no equivalent pass. See the
-      // dedicated test below.
-      expect(Object.keys(mcpRow).sort()).toEqual(
-        Object.keys(restRow)
-          .filter((key) => key !== "percentile")
-          .sort(),
-      );
+      expect(Object.keys(mcpRow).sort()).toEqual(Object.keys(restRow).sort());
 
       for (const key of Object.keys(mcpRow)) {
         if (key === "date") continue;
@@ -306,36 +298,52 @@ describe("REST and MCP payload parity", () => {
   });
 });
 
-describe("percentile is REST-only", () => {
-  /**
-   * A SECOND deliberate difference, beyond `date`.
-   *
-   * `mcp/route.ts` says "The only difference from the REST payload is that MCP
-   * serializes `date` as an ISO string", but the REST route attaches
-   * `percentile` in a pass the MCP route does not run, so MCP rows still lack
-   * the field the drift note calls out. This test pins the behaviour as it is;
-   * whether MCP should compute it too is a product decision, not a test one.
-   */
-  it("REST attaches a percentile per row; MCP emits none", async () => {
+describe("percentile reaches MCP too", () => {
+  // The MCP route used to run its own projection without the REST route's
+  // percentile pass. Reading through the REST route, it gets the same field.
+  it("carries the REST route's percentile on every MCP row", async () => {
     const { body } = await fetchRest();
-    const mcp = await fetchMcp();
+    const mcpPayload = await fetchMcp();
 
-    for (const row of body.data) {
+    for (const [index, row] of mcpPayload.rows.entries()) {
       expect(typeof row.percentile).toBe("number");
-    }
-    for (const row of mcp.rows) {
-      expect(Object.keys(row)).not.toContain("percentile");
+      expect(row.percentile).toBe(body.data[index].percentile);
     }
   });
+});
 
-  it("does not leak the REST percentile pass into the MCP payload", async () => {
-    // Order matters only if the two routes share row objects — which they must
-    // not. REST first, then MCP.
-    const { body } = await fetchRest();
-    expect(body.data[0].percentile).toBeDefined();
+describe("the table in the chat", () => {
+  it("lists query_table and the view's own tools", async () => {
+    const { tools } = (await mcp("tools/list")) as {
+      tools: { name: string; _meta?: { ui?: { resourceUri?: string } } }[];
+    };
+    const names = tools.map((tool) => tool.name);
+    expect(names).toEqual(
+      expect.arrayContaining(["query_table", "table_page", "table_manifest"]),
+    );
+    const query = tools.find((tool) => tool.name === "query_table");
+    expect(query?._meta?.ui?.resourceUri).toBe("ui://data-table/table.html");
+  });
 
-    const mcp = await fetchMcp();
-    expect(mcp.rows[0].percentile).toBeUndefined();
+  it("serves the view as a resource", async () => {
+    const { contents } = (await mcp("resources/read", {
+      uri: "ui://data-table/table.html",
+    })) as { contents: { text: string }[] };
+    expect(contents[0].text).toContain("<html");
+  });
+
+  it("does not offer row actions, even when the demo enables them", async () => {
+    process.env.ALLOW_DEMO_ACTIONS = "1";
+    try {
+      const { tools } = (await mcp("tools/list")) as {
+        tools: { name: string }[];
+      };
+      expect(tools.map((tool) => tool.name).sort()).toEqual(
+        ["query_table", "table_manifest", "table_page"].sort(),
+      );
+    } finally {
+      delete process.env.ALLOW_DEMO_ACTIONS;
+    }
   });
 });
 

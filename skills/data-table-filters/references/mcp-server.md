@@ -267,7 +267,7 @@ src/app/infinite/api/mcp/
   route.ts          – In-memory demo MCP route
 
 src/app/drizzle/api/mcp/
-  route.ts          – Drizzle/Postgres MCP route
+  route.ts          – Drizzle/Postgres MCP route: from the manifest, with the table view
 ```
 
 Per-request: fresh McpServer + WebStandardStreamableHTTPServerTransport (stateless, no session tracking).
