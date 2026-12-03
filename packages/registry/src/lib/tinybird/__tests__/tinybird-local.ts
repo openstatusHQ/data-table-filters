@@ -16,7 +16,11 @@ export const hasTinybird = Boolean(tinybirdUrl);
 export async function localToken(): Promise<string> {
   if (process.env.TINYBIRD_TOKEN) return process.env.TINYBIRD_TOKEN;
   const response = await fetch(`${tinybirdUrl}/tokens`);
-  const tokens = (await response.json()) as { workspace_admin_token: string };
+  await check(response, `GET ${tinybirdUrl}/tokens`);
+  const tokens = (await response.json()) as { workspace_admin_token?: string };
+  if (!tokens.workspace_admin_token) {
+    throw new Error(`GET ${tinybirdUrl}/tokens returned no admin token`);
+  }
   return tokens.workspace_admin_token;
 }
 

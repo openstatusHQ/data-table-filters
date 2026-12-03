@@ -9,7 +9,7 @@ faq:
   - question: "Does the Tinybird handler behave like the Drizzle handler?"
     answer: "Yes. createTinybirdHandler returns the same result shape (data, facets, totalRowCount, filterRowCount, nextCursor, prevCursor, scope) with the same three-pass filtering and cursor rules, and the shared filter conformance corpus runs against Tinybird Local in CI."
   - question: "Are filter values sent as Tinybird template parameters?"
-    answer: "No. Template parameters escape % in strings, so an exact match on such a value silently fails. Values are written into the SQL as literals that cannot leave their quotes: strings as unhex() of their UTF-8 bytes, finite numbers, true/false, and instants as epoch milliseconds."
+    answer: "No. Template parameters escape % in strings, so an exact match on such a value silently fails. Values are written into the SQL as literals that cannot leave their quotes: strings as unhex() of their UTF-8 bytes, numbers (Infinity as inf), true/false, and instants as epoch milliseconds."
 ---
 
 # Tinybird
@@ -180,7 +180,7 @@ While live mode is on, the button polls every five seconds. Each poll asks for t
 Tinybird's template parameters are not used. A `String` parameter arrives with every `%` escaped (`50%` becomes `50\%`), so an exact match on such a value silently fails. Instead, each value is written into the SQL in a form that cannot leave its literal:
 
 - a string as `unhex('…')` of its UTF-8 bytes, so only `0-9a-f` sits between the quotes;
-- a number only when finite;
+- a number as JavaScript prints it, and ±Infinity as `inf` / `-inf` (an open slider bound);
 - a boolean as `true` or `false`;
 - an instant as `fromUnixTimestamp64Milli(toInt64(ms), 'UTC')`.
 

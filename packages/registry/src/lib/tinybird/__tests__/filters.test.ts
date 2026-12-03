@@ -24,6 +24,13 @@ describe("opToSql", () => {
     expect(
       opToSql({ op: "numberRange", key: "l", min: 10, max: 20 }, "latency").sql,
     ).toBe("`latency` BETWEEN 10 AND 20");
+    // `?latency=Infinity` parses to a number: an open bound, not a crash.
+    expect(
+      opToSql(
+        { op: "numberRange", key: "l", min: 10, max: Infinity },
+        "latency",
+      ).sql,
+    ).toBe("`latency` BETWEEN 10 AND inf");
     expect(
       opToSql(
         { op: "dateRange", key: "d", from: new Date(1000), to: new Date(2000) },

@@ -52,10 +52,13 @@ describe("numberLiteral", () => {
     expect(numberLiteral(-1.5).sql).toBe("-1.5");
   });
 
-  it("refuses NaN and infinities", () => {
-    for (const value of [Number.NaN, Infinity, -Infinity]) {
-      expect(() => numberLiteral(value)).toThrow(TypeError);
-    }
+  it("writes infinities as ClickHouse's inf", () => {
+    expect(numberLiteral(Infinity).sql).toBe("inf");
+    expect(numberLiteral(-Infinity).sql).toBe("-inf");
+  });
+
+  it("refuses NaN and non-numbers", () => {
+    expect(() => numberLiteral(Number.NaN)).toThrow(TypeError);
     expect(() => numberLiteral("1; DROP" as unknown as number)).toThrow(
       TypeError,
     );

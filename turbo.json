@@ -3,14 +3,16 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build", "^registry:build"],
-      "outputs": [".next/**", "!.next/cache/**", "public/r/**"]
+      "outputs": [".next/**", "!.next/cache/**", "public/r/**"],
+      "env": ["TINYBIRD_URL", "TINYBIRD_TOKEN"]
     },
     "registry:build": {
       "outputs": ["public/r/**"]
     },
     "dev": {
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "env": ["TINYBIRD_URL", "TINYBIRD_TOKEN"]
     },
     "lint": {},
     "typecheck": {},

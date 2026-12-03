@@ -62,8 +62,12 @@ export const query: TinybirdQuery = async (sql) =>
   tinybirdQuery({
     baseUrl: TINYBIRD_URL,
     token: await tinybirdToken(),
-    onError: ({ status, message }) =>
-      console.error(`[tinybird] HTTP ${status}: ${message}`),
+    onError: ({ status, message }) => {
+      // Tinybird Local hands out a new admin token when it restarts: forget
+      // the cached one so the next request reads it again.
+      if (status === 401 || status === 403) token = undefined;
+      console.error(`[tinybird] HTTP ${status}: ${message}`);
+    },
   })(sql);
 
 /** `2024-03-01 12:00:00.000`: how a `DateTime64(3)` column takes an instant. */

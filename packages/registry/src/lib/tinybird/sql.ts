@@ -9,8 +9,8 @@
  * literal:
  *
  * - a string as `unhex('…')`, its UTF-8 bytes in hex: only `0-9a-f` sits
- *   between the quotes, and the bytes round-trip exactly;
- * - a number only when finite, as JavaScript prints it;
+ *   between the quotes (a lone surrogate becomes U+FFFD);
+ * - a number as JavaScript prints it, ±Infinity as `inf` / `-inf`, never NaN;
  * - a boolean as `true` / `false`;
  * - an instant as epoch milliseconds, an integer.
  *
@@ -55,6 +55,10 @@ export function identifier(name: string): Sql {
   return raw(`\`${name}\``);
 }
 
+/**
+ * The UTF-8 bytes of `value` as hex. A lone surrogate (not valid UTF-16)
+ * becomes U+FFFD, as it would in any UTF-8 the server receives.
+ */
 function hex(value: string): string {
   let out = "";
   for (const byte of new TextEncoder().encode(value)) {
@@ -68,11 +72,15 @@ export function stringLiteral(value: string): Sql {
   return raw(`unhex('${hex(value)}')`);
 }
 
-/** A finite number. */
+/** A number; ±Infinity as `inf` / `-inf`. NaN throws. */
 export function numberLiteral(value: number): Sql {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TypeError(`Not a finite number: ${String(value)}`);
+  if (typeof value !== "number" || Number.isNaN(value)) {
+    throw new TypeError(`Not a number: ${String(value)}`);
   }
+  // `?latency=Infinity` parses to a number the filters accept. ClickHouse
+  // compares `inf` with every numeric type, so an open bound stays open.
+  if (value === Infinity) return raw("inf");
+  if (value === -Infinity) return raw("-inf");
   return raw(String(value));
 }
 
