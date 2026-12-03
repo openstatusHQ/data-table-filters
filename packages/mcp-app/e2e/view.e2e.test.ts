@@ -164,7 +164,7 @@ describe("the table view in an MCP Apps host", () => {
     expect(first).toContain("shipped");
   });
 
-  it("filters and pages through the server once open", async () => {
+  it("pages through the server once the agent filter is reset", async () => {
     const frame = await open({ filters: { status: ["pending"] } });
     await frame.getByRole("button", { name: "Reset" }).first().click();
     await expect.poll(() => count(frame)).toBe("30 of 30 row(s) filtered");
@@ -179,6 +179,21 @@ describe("the table view in an MCP Apps host", () => {
         { timeout: 20_000 },
       )
       .toBeGreaterThan(0);
+  });
+
+  it("applies a filter the person picks", async () => {
+    const frame = await open({ filters: {} });
+    await expect.poll(() => count(frame)).toBe("30 of 30 row(s) filtered");
+    await frame.getByRole("button", { name: "Status", exact: true }).click();
+    await frame
+      .getByRole("checkbox", { name: /cancelled/ })
+      .first()
+      .click();
+    await expect.poll(() => count(frame)).toBe("10 of 30 row(s) filtered");
+    // The first cancelled order, where the unfiltered list starts at 1000.
+    await expect
+      .poll(() => frame.locator("table tbody tr").first().innerText())
+      .toContain("ORD-1002");
   });
 
   it("sorts through the server", async () => {

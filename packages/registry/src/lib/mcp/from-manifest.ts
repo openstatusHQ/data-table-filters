@@ -350,8 +350,7 @@ export function createTableMCPHandlerFromManifest(
       filters.size = defaults.size;
     }
     const query = stateToSearchString(tool.filterSchema, filters);
-    const separator = dataUrl.includes("?") ? "&" : "?";
-    const url = query ? `${dataUrl}${separator}${query.slice(1)}` : dataUrl;
+    const url = pageUrl(dataUrl, new URLSearchParams(query));
 
     const timestamps = timestampKeys(tool.manifest.schema);
     const parseResponse: ResponseParser<Row[], unknown> = async (response) =>
@@ -408,7 +407,13 @@ export function createTableMCPHandlerFromManifest(
     tool: ManifestTool,
     search: string,
   ): Promise<{ status: number; body?: string }> {
-    const url = pageUrl(dataUrl, pageSearchParams(search, tool.filterSchema));
+    const sortable = tool.manifest.schema.columns
+      .filter((column) => column.sortable)
+      .map((column) => column.key);
+    const url = pageUrl(
+      dataUrl,
+      pageSearchParams(search, tool.filterSchema, { sortable }),
+    );
     let response: Response;
     try {
       response = await doFetch(url, {

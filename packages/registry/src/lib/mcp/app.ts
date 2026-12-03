@@ -1,8 +1,10 @@
 import { REQUEST_PARAMS } from "@dtf/registry/lib/data-table/contract";
 import {
+  parseState,
   serializeState,
   type SchemaDefinition,
 } from "@dtf/registry/lib/store/schema";
+import { parseSortValue } from "@dtf/registry/lib/store/schema/field";
 
 /**
  * MCP Apps: the table rendered inside the agent's chat.
@@ -60,37 +62,68 @@ export class TablePageError extends Error {
 }
 
 /**
- * The query string the view asked for, reduced to what the upstream list
- * endpoint is meant to read: the table's own columns and the request
- * parameters of the list contract. Anything else is dropped, so the view can
- * only ask for what `query_table` could. The upstream request carries the
- * server's credentials, and an endpoint may read other parameters (a tenant,
- * a debug flag) that no caller should set.
+ * The query string the view asked for, rebuilt from what the upstream list
+ * endpoint is meant to read. Each column value is parsed with the table's own
+ * parser and written back, so a value the table could not have sent is
+ * dropped; `sort` must name a sortable column, `size` must be a positive
+ * integer and `direction` must be `next` or `prev`. The cursor is passed
+ * through as it came: the server sent it, and only the endpoint knows what
+ * it means. Anything else is dropped, including `uuid` and `live`, which the
+ * table never sends. The upstream request carries the server's credentials,
+ * and an endpoint may read other parameters (a tenant, a debug flag) that no
+ * caller should set.
  */
 export function pageSearchParams(
   search: string,
   schema: SchemaDefinition,
+  options: { sortable: readonly string[] },
 ): URLSearchParams {
   if (search.length > MAX_SEARCH_LENGTH) {
     throw new TablePageError("The page request is too long.");
   }
   const raw = search.startsWith("?") ? search.slice(1) : search;
-  const allowed = new Set<string>([
-    ...Object.keys(schema),
-    ...Object.values(REQUEST_PARAMS),
-  ]);
+  // The last value of a repeated key wins.
+  const asked = Object.fromEntries(new URLSearchParams(raw));
+  const { cursor, direction, size, sort } = REQUEST_PARAMS;
+  const columns = Object.keys(schema).filter(
+    (key) => key !== cursor && key !== size && key !== sort,
+  );
+
+  const state: Record<string, unknown> = parseState(
+    Object.fromEntries(columns.map((key) => [key, schema[key]!])),
+    asked,
+  );
+  const parsedSort = parseSortValue(asked[sort] ?? "");
+  if (parsedSort && options.sortable.includes(parsedSort.id)) {
+    state[sort] = parsedSort;
+  }
+
   const params = new URLSearchParams();
-  for (const [key, value] of new URLSearchParams(raw)) {
-    if (allowed.has(key)) params.set(key, value);
+  for (const [key, value] of Object.entries(serializeState(schema, state))) {
+    params.set(key, value);
+  }
+  const pageSize = asked[size];
+  if (pageSize !== undefined && /^[1-9][0-9]{0,5}$/.test(pageSize)) {
+    params.set(size, pageSize);
+  }
+  if (asked[cursor]) params.set(cursor, asked[cursor]);
+  if (asked[direction] === "next" || asked[direction] === "prev") {
+    params.set(direction, asked[direction]);
   }
   return params;
 }
 
-/** `dataUrl` with `params` added, keeping any query the URL already has. */
+/**
+ * `dataUrl` with `params` added, keeping any query the URL already has. A
+ * fragment is dropped: `fetch` never sends one, and a query written after it
+ * would be part of the fragment.
+ */
 export function pageUrl(dataUrl: string, params: URLSearchParams): string {
+  const hash = dataUrl.indexOf("#");
+  const base = hash === -1 ? dataUrl : dataUrl.slice(0, hash);
   const query = params.toString();
-  if (!query) return dataUrl;
-  return `${dataUrl}${dataUrl.includes("?") ? "&" : "?"}${query}`;
+  if (!query) return base;
+  return `${base}${base.includes("?") ? "&" : "?"}${query}`;
 }
 
 /**

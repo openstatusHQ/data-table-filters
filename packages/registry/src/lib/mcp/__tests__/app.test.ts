@@ -33,10 +33,13 @@ describe("tool metadata", () => {
 });
 
 describe("pageSearchParams", () => {
+  const options = { sortable: ["date", "host"] };
+
   it("keeps the table's columns and the list parameters", () => {
     const params = pageSearchParams(
       "?level=error,warn&host=a&sort=date.desc&cursor=1&direction=next&size=50",
       schema,
+      options,
     );
     expect(Object.fromEntries(params)).toEqual({
       level: "error,warn",
@@ -48,26 +51,71 @@ describe("pageSearchParams", () => {
     });
   });
 
-  it("drops anything else", () => {
-    const params = pageSearchParams("?host=a&tenant=b&__proto__=c", schema);
+  it("drops anything else, including uuid and live", () => {
+    const params = pageSearchParams(
+      "?host=a&tenant=b&__proto__=c&uuid=1&live=true",
+      schema,
+      options,
+    );
     expect([...params.keys()]).toEqual(["host"]);
   });
 
+  it("drops column values the table could not have sent", () => {
+    const params = pageSearchParams(
+      "?level=error,drop-table&date=abc",
+      schema,
+      options,
+    );
+    expect(Object.fromEntries(params)).toEqual({ level: "error" });
+  });
+
+  it("keeps a sort only on a sortable column", () => {
+    expect(
+      pageSearchParams("?sort=level.desc", schema, options).has("sort"),
+    ).toBe(false);
+    expect(pageSearchParams("?sort=host", schema, options).get("sort")).toBe(
+      "host.asc",
+    );
+  });
+
+  it("keeps a size only when it is a positive integer", () => {
+    for (const size of ["0", "-1", "1.5", "abc", "10000000"]) {
+      expect(
+        pageSearchParams(`?size=${size}`, schema, options).has("size"),
+      ).toBe(false);
+    }
+  });
+
+  it("keeps a direction only when it is next or prev", () => {
+    expect(
+      pageSearchParams("?direction=prev", schema, options).get("direction"),
+    ).toBe("prev");
+    expect(
+      pageSearchParams("?direction=sideways", schema, options).has("direction"),
+    ).toBe(false);
+  });
+
+  it("passes the cursor through untouched", () => {
+    expect(
+      pageSearchParams("?cursor=eyJpZCI6MX0=", schema, options).get("cursor"),
+    ).toBe("eyJpZCI6MX0=");
+  });
+
   it("reads a query string with or without the leading ?", () => {
-    expect(pageSearchParams("host=a", schema).get("host")).toBe("a");
-    expect([...pageSearchParams("", schema)]).toEqual([]);
+    expect(pageSearchParams("host=a", schema, options).get("host")).toBe("a");
+    expect([...pageSearchParams("", schema, options)]).toEqual([]);
   });
 
   it("keeps the last value of a repeated key", () => {
-    expect(pageSearchParams("?host=a&host=b", schema).getAll("host")).toEqual([
-      "b",
-    ]);
+    expect(
+      pageSearchParams("?host=a&host=b", schema, options).getAll("host"),
+    ).toEqual(["b"]);
   });
 
   it("refuses an overlong request", () => {
-    expect(() => pageSearchParams(`?host=${"x".repeat(5000)}`, schema)).toThrow(
-      TablePageError,
-    );
+    expect(() =>
+      pageSearchParams(`?host=${"x".repeat(5000)}`, schema, options),
+    ).toThrow(TablePageError);
   });
 });
 
@@ -84,6 +132,13 @@ describe("pageUrl", () => {
     expect(pageUrl("https://api.example.com/rows?table=logs", params)).toBe(
       "https://api.example.com/rows?table=logs&host=a",
     );
+  });
+
+  it("drops a fragment instead of writing the query into it", () => {
+    expect(pageUrl("https://api.example.com/rows?t=1#top", params)).toBe(
+      "https://api.example.com/rows?t=1&host=a",
+    );
+    expect(pageUrl("/rows#top", new URLSearchParams())).toBe("/rows");
   });
 
   it("leaves the URL alone when there is nothing to add", () => {

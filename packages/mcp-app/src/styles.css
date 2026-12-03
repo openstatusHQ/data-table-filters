@@ -1,6 +1,9 @@
 /* The table's look inside an MCP Apps host. Tokens match the docs site
    (apps/web/src/styles/globals.css); the host's light or dark theme picks the
-   set. Only the registry sources are scanned, so the bundle carries the
+   set. The core tokens read the host's MCP Apps style variables first
+   (--color-background-primary, --color-text-primary, ...), so the table
+   matches the chat around it; the values here are the fallbacks for a host
+   that sends none. Only the registry sources are scanned, so the bundle carries the
    classes the table uses and nothing else. */
 @import "tailwindcss" source(none);
 @import "tw-animate-css";
@@ -13,25 +16,25 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
+  --background: var(--color-background-primary, oklch(1 0 0));
+  --foreground: var(--color-text-primary, oklch(0.145 0 0));
+  --card: var(--color-background-primary, oklch(1 0 0));
+  --card-foreground: var(--color-text-primary, oklch(0.145 0 0));
+  --popover: var(--color-background-primary, oklch(1 0 0));
+  --popover-foreground: var(--color-text-primary, oklch(0.145 0 0));
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --muted: var(--color-background-secondary, oklch(0.97 0 0));
+  --muted-foreground: var(--color-text-secondary, oklch(0.556 0 0));
+  --accent: var(--color-background-secondary, oklch(0.97 0 0));
+  --accent-foreground: var(--color-text-primary, oklch(0.205 0 0));
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --radius: 0.5rem;
+  --border: var(--color-border-primary, oklch(0.922 0 0));
+  --input: var(--color-border-primary, oklch(0.922 0 0));
+  --ring: var(--color-ring-primary, oklch(0.708 0 0));
+  --radius: var(--border-radius-md, 0.5rem);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -52,24 +55,24 @@
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
+  --background: var(--color-background-primary, oklch(0.145 0 0));
+  --foreground: var(--color-text-primary, oklch(0.985 0 0));
+  --card: var(--color-background-primary, oklch(0.205 0 0));
+  --card-foreground: var(--color-text-primary, oklch(0.985 0 0));
+  --popover: var(--color-background-primary, oklch(0.205 0 0));
+  --popover-foreground: var(--color-text-primary, oklch(0.985 0 0));
   --primary: oklch(0.922 0 0);
   --primary-foreground: oklch(0.205 0 0);
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  --muted: var(--color-background-secondary, oklch(0.269 0 0));
+  --muted-foreground: var(--color-text-secondary, oklch(0.708 0 0));
+  --accent: var(--color-background-secondary, oklch(0.269 0 0));
+  --accent-foreground: var(--color-text-primary, oklch(0.985 0 0));
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --border: var(--color-border-primary, oklch(1 0 0 / 10%));
+  --input: var(--color-border-primary, oklch(1 0 0 / 15%));
+  --ring: var(--color-ring-primary, oklch(0.556 0 0));
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);

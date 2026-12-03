@@ -1,10 +1,6 @@
 import { DataTableFilterCommand } from "@dtf/registry/components/data-table/data-table-filter-command";
 import { DataTableRefreshButton } from "@dtf/registry/components/data-table/data-table-refresh-button";
 import { DataTableRemote } from "@dtf/registry/components/data-table/data-table-remote";
-import {
-  opaqueCursorPagination,
-  timestampCursorPagination,
-} from "@dtf/registry/lib/data-table";
 import type { TableManifest } from "@dtf/registry/lib/table-schema";
 import {
   App,
@@ -22,6 +18,7 @@ import {
   readQueryResult,
   type CallTool,
 } from "./bridge";
+import { viewPagination } from "./pagination";
 import { RowSheet } from "./sheet";
 import "./styles.css";
 
@@ -128,7 +125,9 @@ function View() {
   if (state.phase === "failed") return <Message>{state.message}</Message>;
 
   return (
-    <MemoryUrlState initial={state.search}>
+    // Keyed on the agent's query: a later `query_table` result shown in the
+    // same view starts over from its own filters.
+    <MemoryUrlState key={state.search} initial={state.search}>
       <QueryClientProvider client={queryClient}>
         <div className="h-[560px]">
           <DataTableRemote
@@ -137,14 +136,10 @@ function View() {
             initialManifest={state.manifest}
             manifestOptions={{ enabled: false }}
             transport={transport}
-            // The default cursor is a timestamp. An endpoint that only pages
-            // forward may use any cursor (an offset, a token), which the
-            // opaque strategy sends back untouched. Same rule as /headless.
-            pagination={
-              state.manifest.capabilities.backwardPagination
-                ? timestampCursorPagination()
-                : opaqueCursorPagination()
-            }
+            pagination={viewPagination({
+              backwardPagination:
+                state.manifest.capabilities.backwardPagination,
+            })}
             tableId="mcp"
             commandSlot={({ filterSchema, tableId }) => (
               <DataTableFilterCommand schema={filterSchema} tableId={tableId} />

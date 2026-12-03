@@ -423,10 +423,13 @@ How it fits together:
   iframe.
 - **No network in the browser.** The iframe cannot reach your API, so every
   page it loads is a call to `table_page`, a tool only the view can call.
-  Your route forwards it to the data endpoint with the server's `headers`,
-  keeping only the table's own columns and the list parameters (`cursor`,
-  `size`, `direction`, `sort`). The view reads the manifest through
-  `table_manifest` the same way.
+  Your route forwards it to the data endpoint with the server's `headers`.
+  The request is rebuilt first: each column value goes through the table's
+  own parser, `sort` must name a sortable column, `size` must be a positive
+  integer and `direction` must be `next` or `prev`; the `cursor` is passed
+  through as the endpoint sent it. Nothing else is forwarded, `uuid` and
+  `live` included. The view reads the manifest through `table_manifest` the
+  same way.
 - **The agent's result is unchanged.** The model still reads the same text.
   The view gets the same result as `structuredContent`, plus `viewSearch`,
   the query string it starts from.
@@ -436,9 +439,12 @@ How it fits together:
 
 Only `createTableMCPHandlerFromManifest` takes `app`: the view pages through
 the upstream list endpoint, which `createTableMCPHandler`'s `getData` does
-not provide. The view picks its pagination from the manifest: a timestamp
-cursor when the endpoint declares `backwardPagination`, otherwise the cursor
-it is given, sent back untouched.
+not provide. The view starts from the endpoint's first page and pages
+forward, sending each `nextCursor` back exactly as it came (with
+`direction=next` when the endpoint declares `backwardPagination`), so any
+cursor works: a timestamp, an offset or an opaque token. A `cursor` or
+`size` in the agent's filters is not carried over, and the view has no live
+mode.
 
 To try it without a host, run `pnpm --filter @dtf/mcp-app host` in this
 repository: a minimal MCP Apps host that calls `query_table` on a route and

@@ -123,7 +123,7 @@ export const BLOCK_GUIDANCE: Record<string, string> = {
   "data-table-mcp":
     "The table should be queryable by AI agents over MCP, using the same schema the UI uses. Set viewUrl to the page that shows the table and every result links to the same filtered view; the tool reads a link a person shares back into filters. Links only restore filters on a page that keeps them in the URL, so add data-table-nuqs too.",
   "data-table-mcp-app":
-    "Agents answer with the table itself instead of a wall of JSON: in MCP Apps hosts such as Claude, a query_table result opens as the full table, filtered as the agent asked, and the person keeps filtering, sorting and scrolling right there. Pass tableApp to createTableMCPHandlerFromManifest; requires data-table-mcp.",
+    "Agents answer with the table itself instead of a wall of JSON: in MCP Apps hosts such as Claude, a query_table result opens as the full table, filtered as the agent asked, and the person keeps filtering, sorting and scrolling right there. Pass app: tableApp to createTableMCPHandlerFromManifest; requires data-table-mcp.",
   "data-table-actions":
     "Users need to DO something to rows — replay, acknowledge, delete — not just read them. Actions are declared once next to their Drizzle handler; the list endpoint advertises them and stamps each row with what applies, the UI renders row menus, a bulk bar, and an apply-to-all-matching menu from that JSON, and one POST runs the handler in a transaction. Requires the drizzle block.",
   "data-table-chart":
