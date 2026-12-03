@@ -189,6 +189,16 @@ Both factories take `viewUrl`: the absolute URL of the page in the app that rend
 
 A link is parsed, never fetched. A full link must point at the configured page (same origin and path, and any query parameter `viewUrl` itself carries), otherwise the call is a tool error. A relative `viewUrl` throws at handler creation.
 
+## The Table in the Chat (`app`, MCP Apps)
+
+`npx shadcn@latest add @data-table-filters/data-table-mcp-app`, then pass `app: tableApp` (from `@/lib/mcp-app`) to `createTableMCPHandlerFromManifest`. In MCP Apps hosts (Claude) a `query_table` result opens as the full table, starting from the agent's filters.
+
+- The route serves one self-contained HTML view (~1 MB) as the `ui://data-table/table.html` resource; `query_table` carries `_meta.ui.resourceUri`.
+- The resource declares `_meta.ui.csp` with no allowed origins, so the sandboxed view has no network: it loads pages through `table_page` and the manifest through `table_manifest`, two tools with `_meta.ui.visibility: ["app"]`. `table_page` rebuilds the request before forwarding it with the server's `headers`: column values through the table's parsers, `sort` on a sortable column, a positive integer `size`, `direction` `next`/`prev`, the `cursor` as the endpoint sent it (treat it as untrusted input). Nothing else (`uuid` and `live` included) is forwarded.
+- The view pages forward from the endpoint's first page, echoing `nextCursor` untouched (plus `direction=next` with `backwardPagination`); it has no live mode.
+- `query_table` adds `structuredContent` (the same result plus `viewSearch`, the query string the view starts from); the text content is unchanged.
+- Manifest handler only: `createTableMCPHandler` has no list endpoint to page through.
+
 ## Schema Mapping (FieldConfig → Zod → JSON Schema)
 
 | Field type                              | JSON Schema output                                |

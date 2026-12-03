@@ -156,12 +156,16 @@ Read [CLAUDE.md](./CLAUDE.md) first — it is the authority on structure, testin
 and git workflow. The non-negotiables:
 
 - pnpm + turborepo monorepo: `apps/web` (docs site + demos), `packages/registry`
-  (registry source), `packages/tsconfig`.
+  (registry source), `packages/mcp-app` (the MCP Apps table view),
+  `packages/tsconfig`.
 - Branch from `main` (`feat/`, `fix/`, `refactor/`, `chore/`, `docs/`), and use
   conventional commits.
 - Before committing: `pnpm prettier --check .`, `pnpm turbo lint`,
   `pnpm turbo typecheck`, `DATABASE_URL= pnpm turbo test`. Never `--no-verify`.
-- Changes under `packages/registry/src/` need `pnpm registry:build`.
+- Changes under `packages/registry/src/` need `pnpm registry:build`. Changes
+  to the table or to `packages/mcp-app` also need
+  `pnpm --filter @dtf/mcp-app build:view`: CI fails when the committed view is
+  stale.
 - Every utility and non-trivial branch gets a test; every bug fix gets a
   regression test.
 - DB-dependent tests only run in CI. After pushing, check `gh pr checks`.

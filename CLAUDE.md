@@ -8,6 +8,7 @@
 
 - `apps/web` — Next.js app (docs site + demo). Uses App Router.
 - `packages/registry` — the shadcn registry source (components, utilities, Drizzle helpers)
+- `packages/mcp-app` — the table view for MCP Apps hosts, built into one HTML string at `packages/registry/src/lib/mcp-app/table-view-html.ts` (`pnpm --filter @dtf/mcp-app build:view`)
 - `packages/tsconfig` — shared TS configs
 
 ### Key commands

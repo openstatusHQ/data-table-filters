@@ -859,6 +859,10 @@
         {
           "path": "src/lib/mcp/view.ts",
           "type": "registry:lib"
+        },
+        {
+          "path": "src/lib/mcp/app.ts",
+          "type": "registry:lib"
         }
       ],
       "registryDependencies": [
@@ -872,6 +876,26 @@
         "zod@^4.3.6"
       ],
       "docs": "Mount a route, e.g. app/api/mcp/route.ts: const handler = createTableMCPHandler({ schema, description, getData }) from @/lib/mcp (or createTableMCPHandlerFromManifest({ manifestUrl, authorize }) for a table described by a manifest URL), then export { handler as POST, handler as GET, handler as DELETE }. The route is open unless you guard it. Set viewUrl to the page that shows the table to get a link to the queried view in every result; that page must keep its filter state in the URL (the nuqs adapter). See https://data-table.openstatus.dev/docs/mcp"
+    },
+    {
+      "name": "data-table-mcp-app",
+      "type": "registry:block",
+      "title": "Data Table MCP App",
+      "description": "Draws the table inside the chat in MCP Apps hosts such as Claude: query_table results open as the full table, with filters, sorting, paging and the row sheet. One self-contained HTML view, served by the MCP route; every page it loads goes back through that route.",
+      "files": [
+        {
+          "path": "src/lib/mcp-app/index.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/lib/mcp-app/table-view-html.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "registryDependencies": [
+        "https://data-table.openstatus.dev/r/data-table-mcp.json"
+      ],
+      "docs": "Pass app: tableApp (from @/lib/mcp-app) to createTableMCPHandlerFromManifest({ manifestUrl, app: tableApp }) in your MCP route. Hosts that support MCP Apps then draw query_table results as the table itself; other hosts keep the text result. Only the manifest handler can serve it: the view pages through the upstream list endpoint. The view is about 1 MB of HTML, sent once per conversation. See https://data-table.openstatus.dev/docs/mcp"
     },
     {
       "name": "data-table-actions",
