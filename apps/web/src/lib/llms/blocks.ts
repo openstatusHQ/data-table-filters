@@ -116,6 +116,12 @@ export const BLOCK_GUIDANCE: Record<string, string> = {
     "One declarative definition should drive columns, filters, sheet fields, and sorting. Required by the drizzle, mcp, and ai-filters blocks. Also carries the shared filter-semantics module that the SQL, in-memory, and TanStack engines all read from.",
   "data-table-drizzle":
     "Rows live in a SQL database and must be filtered server-side. This is the block for large tables: SQL-side filtering, faceted counts, cursor pagination, and sorting. If you installed this block before the filter-semantics fix, re-run `shadcn add` for both data-table-drizzle and data-table-schema: earlier copies compiled a numeric checkbox with exactly two values selected to `BETWEEN`, silently matching everything in between.",
+  "data-table-tinybird":
+    "Rows live in Tinybird (ClickHouse) — logs, events, traces — and must be filtered server-side. createTinybirdHandler answers exactly what the Drizzle handler answers (filters, facets, counts, cursor pagination, a typed scope) over one datasource through Tinybird's Query API, and timelineChart turns the scope into meta.chartData. No npm dependencies. Request values are inlined as hex, number and epoch literals, never as Tinybird template parameters.",
+  "data-table-live":
+    "New rows keep arriving (logs, events) and the table should follow them: a Live button that polls fetchPreviousPage for rows newer than the newest loaded, dims the rows from before the switch behind a marker row, and turns itself off when the user filters the time column or sorts. The endpoint must answer direction=prev with the rows after a cursor; the Drizzle and Tinybird handlers do.",
+  "data-table-example-tinybird":
+    "You want a log viewer running on Tinybird before wiring your own logs. Ships /example/logs (live mode, timeline chart, facets, row sheet) on the Tinybird handler, the logs datasource for tb deploy, and a seed script that can keep appending rows. Installs the infinite example alongside, whose schema it shares.",
   "data-table-query":
     "The table fetches pages from an API endpoint — React Query infinite-query wiring with SuperJSON and facet merging.",
   "data-table-filter-command-ai":
@@ -179,6 +185,15 @@ export const RECIPES: Recipe[] = [
     ],
     notes:
       "Define the table once with createTableSchema, pass it to createDrizzleHandler in a route handler, and to createDataTableQueryOptions on the client. Filtering, faceted counts, sorting, and cursor pagination all run in SQL; the client only ever holds the pages it rendered.",
+  },
+  {
+    id: "log-viewer",
+    docs: ["examples", "tinybird", "table-schema"],
+    title: "Log viewer on Tinybird (live mode, timeline chart)",
+    when: "Logs or events live in Tinybird or ClickHouse, and the table should follow new rows as they arrive.",
+    blocks: ["data-table", "data-table-example-tinybird"],
+    notes:
+      "Installs app/example/logs on top of the infinite example, the Tinybird handler, live mode, and tinybird/datasources/logs.datasource. Run tb local start, then tb deploy from the tinybird folder (cd tinybird && tb deploy), load rows with npx tsx app/example/logs/seed.ts --follow, then open /example/logs. Point columnMapping in app/example/logs/api/route.ts at your own datasource when the logs are yours.",
   },
   {
     id: "client-side-table",

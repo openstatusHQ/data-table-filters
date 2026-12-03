@@ -63,8 +63,16 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      # The Tinybird handler's integration tests run against Tinybird Local
+      # (ClickHouse inside): filters, facets, paging and chart buckets
+      # evaluated by the real engine.
+      tinybird:
+        image: tinybirdco/tinybird-local:latest
+        ports:
+          - 7181:7181
     env:
       DATABASE_URL: postgresql://test:test@localhost:5432/test
+      TINYBIRD_URL: http://localhost:7181
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -80,6 +88,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter web db:drizzle:migrate
       - run: pnpm --filter web db:drizzle:seed-test
+      - name: Wait for Tinybird Local
+        run: |
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:7181/tokens > /dev/null && exit 0
+            sleep 2
+          done
+          echo "Tinybird Local did not start" && exit 1
       - run: pnpm turbo test
 
   # The Python reference endpoint, checked two ways: its own tests, and the

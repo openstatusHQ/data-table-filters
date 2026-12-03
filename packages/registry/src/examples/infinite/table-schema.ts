@@ -3,12 +3,10 @@ import {
   createTableSchema,
   type InferTableType,
 } from "@dtf/registry/lib/table-schema";
+import { LEVELS, METHODS, REGIONS, STATUS_CODES } from "./constants";
 import { SheetTimingPhases } from "./timing-phases";
 
-export const LEVELS = ["error", "warning", "info"] as const;
-export const METHODS = ["GET", "POST", "PUT", "DELETE"] as const;
-export const REGIONS = ["ams", "fra", "iad", "syd"] as const;
-export const STATUS_CODES = [200, 201, 400, 404, 500];
+export { LEVELS, METHODS, REGIONS, STATUS_CODES };
 
 /**
  * A faint tint of the level's colour on the rows worth noticing, stepping up

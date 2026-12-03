@@ -582,6 +582,19 @@ describe("timestampCursorPagination", () => {
     expect(strategy.getPreviousPageParam(page(), param)).toBeNull();
   });
 
+  // Regression: a falsy check dropped a cursor of 0, which ended live
+  // polling instead of asking from the epoch again.
+  it("treats a cursor of 0 as a cursor", () => {
+    const param = { cursor: 0, direction: "prev" as const };
+    expect(
+      strategy.getPreviousPageParam(page({ prevCursor: 0 }), param),
+    ).toEqual({ cursor: 0, direction: "prev" });
+    expect(strategy.getNextPageParam(page({ nextCursor: 0 }), param)).toEqual({
+      cursor: 0,
+      direction: "next",
+    });
+  });
+
   it("writes the cursor back as a Date", () => {
     const applied = strategy.applyPageParam(
       { host: "a.com" },

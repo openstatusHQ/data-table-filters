@@ -1,7 +1,7 @@
-import { DataTableColumnLevelIndicator } from "@/components/data-table/data-table-column/data-table-column-level-indicator";
-import { cn } from "@/lib/utils";
 import { TableCell, TableRow } from "@dtf/registry/components/custom/table";
+import { DataTableCellLevelIndicator } from "@dtf/registry/components/data-table/data-table-cell/data-table-cell-level-indicator";
 import { useDataTable } from "@dtf/registry/components/data-table/data-table-provider";
+import { cn } from "@dtf/registry/lib/utils";
 import * as React from "react";
 import { getLiveRowLayout } from "./live-row-layout";
 
@@ -46,7 +46,7 @@ type LiveRowCell = {
  */
 export function LiveRow({
   indicatorColumnId = "level",
-  indicator = <DataTableColumnLevelIndicator value="info" />,
+  indicator = <DataTableCellLevelIndicator value="info" label="Live" />,
   children = "Live Mode",
   className,
 }: LiveRowProps) {

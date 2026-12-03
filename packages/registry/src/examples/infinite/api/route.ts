@@ -44,7 +44,9 @@ export async function GET(request: Request): Promise<Response> {
   });
   const filtered = filters.apply(withoutSliders, values, { only: sliderKeys });
 
-  const page = pageRows(sortRows(filtered, search.sort), search);
+  // A missing cursor means "now": the first page reads everything older.
+  const cursor = search.cursor?.getTime() ?? Date.now();
+  const page = pageRows(sortRows(filtered, search.sort), cursor, search);
 
   // Pagination requests send `_meta=false`: the client keeps the meta from the
   // first page, and it cannot change while the filters are fixed.
@@ -74,7 +76,10 @@ export async function GET(request: Request): Promise<Response> {
       chartData,
       facets,
     },
-    prevCursor: page.length > 0 ? page[0].date.getTime() : null,
+    // An empty page keeps the cursor it was asked from, like the Drizzle
+    // handler. `null` would end live polling for good, and `Date.now()` would
+    // skip a row stamped before now that shows up after this request.
+    prevCursor: page.length > 0 ? page[0].date.getTime() : cursor,
     nextCursor: page.length > 0 ? page[page.length - 1].date.getTime() : null,
   };
 
@@ -118,9 +123,9 @@ function sortRows(
  */
 function pageRows(
   data: ColumnSchema[],
-  search: Pick<SearchParams, "cursor" | "size" | "direction">,
+  cursor: number,
+  search: Pick<SearchParams, "size" | "direction">,
 ): ColumnSchema[] {
-  const cursor = search.cursor?.getTime() ?? Date.now();
   // A `size` of zero or less would send back an empty first page forever.
   const size = search.size && search.size > 0 ? search.size : 40;
 

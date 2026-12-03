@@ -1,0 +1,21 @@
+DESCRIPTION >
+    HTTP request logs for the data-table log viewer (app/example/logs).
+
+SCHEMA >
+    `uuid` String `json:$.uuid`,
+    `date` DateTime64(3) `json:$.date`,
+    `level` LowCardinality(String) `json:$.level`,
+    `status` UInt16 `json:$.status`,
+    `method` LowCardinality(String) `json:$.method`,
+    `pathname` String `json:$.pathname`,
+    `region` LowCardinality(String) `json:$.region`,
+    `latency` UInt32 `json:$.latency`,
+    `timing_dns` UInt32 `json:$.timing_dns`,
+    `timing_connection` UInt32 `json:$.timing_connection`,
+    `timing_tls` UInt32 `json:$.timing_tls`,
+    `timing_ttfb` UInt32 `json:$.timing_ttfb`,
+    `timing_transfer` UInt32 `json:$.timing_transfer`
+
+ENGINE "MergeTree"
+ENGINE_PARTITION_KEY "toYYYYMM(date)"
+ENGINE_SORTING_KEY "date, uuid"

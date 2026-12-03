@@ -528,12 +528,14 @@ export function timestampCursorPagination(options?: {
         direction: "next",
       };
     },
+    // Nullish, not falsy: 0 (the epoch) is a cursor like any other, and a
+    // live poll that comes back empty answers with the cursor it was asked.
     getNextPageParam: (lastPage) =>
-      lastPage.nextCursor
+      lastPage.nextCursor != null
         ? { cursor: Number(lastPage.nextCursor), direction: "next" }
         : null,
     getPreviousPageParam: (firstPage) =>
-      firstPage.prevCursor
+      firstPage.prevCursor != null
         ? { cursor: Number(firstPage.prevCursor), direction: "prev" }
         : null,
     applyPageParam: (search, pageParam) => ({

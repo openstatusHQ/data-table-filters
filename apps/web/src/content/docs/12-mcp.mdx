@@ -100,8 +100,10 @@ export { handler as POST, handler as GET, handler as DELETE };
 
 ### Drizzle/Postgres Example
 
+This is `createTableMCPHandler` over Drizzle, with `getData`. The demo's own `/drizzle/api/mcp` uses `createTableMCPHandlerFromManifest` instead, so hosts like Claude can show the table in the chat: see [From a manifest URL](#from-a-manifest-url) and [The table in the chat](#the-table-in-the-chat).
+
 ```ts
-// app/drizzle/api/mcp/route.ts
+// app/logs/api/mcp/route.ts
 import { createTableMCPHandler } from "@/lib/mcp";
 import { db } from "@/db/drizzle";
 import { logs } from "@/db/drizzle/schema";
@@ -187,6 +189,10 @@ const handler = createTableMCPHandlerFromManifest({
 
 export { handler as POST, handler as GET, handler as DELETE };
 ```
+
+The tool pages forward: pass a result's `nextCursor` back as `cursor`. It
+takes no `direction`, so the paging table below applies to
+`createTableMCPHandler` only.
 
 > **Without `authorize`, the route is open.** Anyone who can reach it can
 > read the upstream table with the server's credentials. Pass `authorize` (or
@@ -290,7 +296,7 @@ The handler registers a single MCP tool with these parameters:
 
 ### Pagination & Sorting
 
-Pagination and sorting are part of the `filters` object, derived from your `filterSchema`:
+With `createTableMCPHandler`, pagination and sorting are part of the `filters` object, derived from your `filterSchema`:
 
 | Filter field | Type               | Default  | Description          |
 | ------------ | ------------------ | -------- | -------------------- |
@@ -449,6 +455,12 @@ forward, sending each `nextCursor` back exactly as it came (with
 cursor works: a timestamp, an offset or an opaque token. A `cursor` or
 `size` in the agent's filters is not carried over, and the view has no live
 mode.
+
+To try it in Claude, add one of the demo routes as a custom connector:
+`https://data-table.openstatus.dev/headless/api/orders/mcp` (orders in
+memory) or `https://data-table.openstatus.dev/drizzle/api/mcp` (logs in
+Postgres). Both build the tool from their table's manifest and read rows
+through their own list route in-process.
 
 To try it without a host, run `pnpm --filter @dtf/mcp-app host` in this
 repository: a minimal MCP Apps host that calls `query_table` on a route and

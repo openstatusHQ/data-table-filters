@@ -1,7 +1,6 @@
 "use client";
 
 import { Link } from "@/components/custom/link";
-import { LiveButton } from "@/components/data-table/data-table-infinite/live-button";
 import { Skeleton } from "@/components/data-table/data-table-infinite/skeleton";
 import { SocialsFooter } from "@/components/data-table/data-table-infinite/socials-footer";
 import {
@@ -12,6 +11,7 @@ import {
 import { TimelineChart } from "@dtf/registry/components/data-table/data-table-chart/timeline-chart";
 import { DataTableFilterCommand } from "@dtf/registry/components/data-table/data-table-filter-command";
 import { DataTableFloatingBar } from "@dtf/registry/components/data-table/data-table-floating-bar";
+import { LiveButton } from "@dtf/registry/components/data-table/data-table-live/live-button";
 import { useDataTable } from "@dtf/registry/components/data-table/data-table-provider";
 import { DataTableRefreshButton } from "@dtf/registry/components/data-table/data-table-refresh-button";
 import {

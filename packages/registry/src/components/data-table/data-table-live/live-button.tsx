@@ -1,11 +1,11 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { useDataTable } from "@dtf/registry/components/data-table/data-table-provider";
+import { Button } from "@dtf/registry/components/ui/button";
 import { useHotKey } from "@dtf/registry/hooks/use-hot-key";
 import { useFilterActions } from "@dtf/registry/lib/store/hooks/useFilterActions";
 import { useFilterState } from "@dtf/registry/lib/store/hooks/useFilterState";
+import { cn } from "@dtf/registry/lib/utils";
 import type { FetchPreviousPageOptions } from "@tanstack/react-query";
 import { CirclePause, CirclePlay } from "lucide-react";
 import * as React from "react";
@@ -38,29 +38,10 @@ export function LiveButton({
   const { setFilters } = useFilterActions<LiveState>();
   const { table } = useDataTable();
   useHotKey(handleClick, "j");
+  useLivePolling(live, fetchPreviousPage);
 
-  React.useEffect(() => {
-    let timeoutId: NodeJS.Timeout;
-
-    async function fetchData() {
-      if (live) {
-        await fetchPreviousPage?.();
-        timeoutId = setTimeout(fetchData, REFRESH_INTERVAL);
-      } else {
-        clearTimeout(timeoutId);
-      }
-    }
-
-    fetchData();
-
-    return () => {
-      clearTimeout(timeoutId);
-    };
-  }, [live, fetchPreviousPage]);
-
-  // REMINDER: make sure to reset live when date is set
-  // NOTE: live is intentionally NOT in deps - we only want to reset live when date/sort changes,
-  // not when live itself changes (which would cause immediate reset on toggle)
+  // Filtering the timestamp column or sorting turns live mode off. Turning
+  // live on clears both in the same update, so this does not fire on toggle.
   React.useEffect(() => {
     const hasDate = Array.isArray(date) && date.length > 0;
     const reset = (hasDate || sort) && live;
@@ -96,4 +77,43 @@ export function LiveButton({
       Live
     </Button>
   );
+}
+
+/**
+ * While `live` is true, calls `fetchPreviousPage` now and then again
+ * `interval` ms after each call settles. A call still in flight when live
+ * mode turns off (or the component unmounts) schedules nothing more, and
+ * a call that fails is retried at the next interval.
+ */
+export function useLivePolling(
+  live: boolean,
+  fetchPreviousPage: LiveButtonProps["fetchPreviousPage"],
+  interval = REFRESH_INTERVAL,
+) {
+  React.useEffect(() => {
+    if (!live) return;
+
+    // A poll that is in flight when live mode turns off (or the effect
+    // re-runs) must not schedule another one once it resolves.
+    let active = true;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+    async function fetchData() {
+      try {
+        await fetchPreviousPage?.();
+      } catch {
+        // A failed poll (a network blip) must not end live mode: try again
+        // at the next interval.
+      }
+      if (!active) return;
+      timeoutId = setTimeout(fetchData, interval);
+    }
+
+    fetchData();
+
+    return () => {
+      active = false;
+      clearTimeout(timeoutId);
+    };
+  }, [live, fetchPreviousPage, interval]);
 }

@@ -1,7 +1,5 @@
 "use client";
 
-import { LiveButton } from "@/components/data-table/data-table-infinite/live-button";
-import { LiveRow } from "@/components/data-table/data-table-infinite/live-row";
 import { SocialsFooter } from "@/components/data-table/data-table-infinite/socials-footer";
 import { timelineChartSeries } from "@/components/data-table/data-table-infinite/timeline-chart-series";
 import { Button } from "@/components/ui/button";
@@ -11,6 +9,8 @@ import { TimelineChart } from "@dtf/registry/components/data-table/data-table-ch
 import { DataTableFilterAICommand } from "@dtf/registry/components/data-table/data-table-filter-command-ai";
 import { DataTableFloatingBar } from "@dtf/registry/components/data-table/data-table-floating-bar";
 import { DataTableInfinite } from "@dtf/registry/components/data-table/data-table-infinite";
+import { LiveButton } from "@dtf/registry/components/data-table/data-table-live/live-button";
+import { LiveRow } from "@dtf/registry/components/data-table/data-table-live/live-row";
 import { useDataTable } from "@dtf/registry/components/data-table/data-table-provider";
 import { DataTableRefreshButton } from "@dtf/registry/components/data-table/data-table-refresh-button";
 import { MemoizedDataTableSheetContent } from "@dtf/registry/components/data-table/data-table-sheet/data-table-sheet-content";

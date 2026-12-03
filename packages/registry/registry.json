@@ -704,6 +704,39 @@
       "docs": "In the route handler that serves the rows: const handler = createDrizzleHandler({ db, table, filters: defineFilters(tableSchema.definition), columnMapping, cursorColumn: \"date\" }) from @/lib/drizzle. In GET, parse the search params, call const result = await handler.execute(search), and answer with the shape the client reads: SuperJSON.stringify({ data: result.data, meta: { totalRowCount: result.totalRowCount, filterRowCount: result.filterRowCount, facets: result.facets }, prevCursor: result.prevCursor, nextCursor: result.nextCursor }). superjson comes with the data-table-query block; install it yourself if you skip that block. See https://data-table.openstatus.dev/docs/drizzle-orm"
     },
     {
+      "name": "data-table-tinybird",
+      "type": "registry:block",
+      "title": "Data Table Tinybird Handler",
+      "description": "Server-side filtering, faceted search, cursor pagination and timeline buckets over a Tinybird (ClickHouse) datasource, answering exactly what the Drizzle handler answers. No npm dependencies: it calls Tinybird's Query API with fetch.",
+      "files": [
+        {
+          "path": "src/lib/tinybird/index.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/lib/tinybird/sql.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/lib/tinybird/filters.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/lib/tinybird/client.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/lib/tinybird/handler.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "registryDependencies": [
+        "https://data-table.openstatus.dev/r/data-table.json",
+        "https://data-table.openstatus.dev/r/data-table-schema.json"
+      ],
+      "docs": "In the route handler that serves the rows: const handler = createTinybirdHandler({ query: tinybirdQuery({ baseUrl: process.env.TINYBIRD_URL, token: process.env.TINYBIRD_TOKEN }), datasource: \"logs\", filters: defineFilters(tableSchema.definition), columnMapping, cursorColumn: \"date\", tiebreakColumn: \"uuid\" }) from @/lib/tinybird. In GET, call const result = await handler.execute(search, { meta: url.searchParams.get(\"_meta\") !== \"false\" }) and answer with data, meta (totalRowCount, filterRowCount, facets, chartData from timelineChart(result.scope, { groupBy: \"level\" })), prevCursor and nextCursor. See https://data-table.openstatus.dev/docs/tinybird"
+    },
+    {
       "name": "data-table-query",
       "type": "registry:block",
       "title": "Data Table Query Layer",
@@ -1030,6 +1063,38 @@
       "docs": "Pass it as the table's chartSlot: <DataTableInfinite chartSlot={<TimelineChart data={meta?.chartData ?? []} columnId=\"date\" />} />, imported from @/components/data-table/data-table-chart/timeline-chart. columnId is the timerange column the drag-to-zoom writes to. Your endpoint has to compute meta.chartData itself: with Drizzle, run one bucketed query in the route from handler.execute()'s result.scope (range, bucketMs, where); for rows in memory, bucketChartData from @/lib/data-table/chart-data builds it. See https://data-table.openstatus.dev/docs/features"
     },
     {
+      "name": "data-table-live",
+      "type": "registry:block",
+      "title": "Live Mode",
+      "description": "A Live toolbar button that polls for rows newer than the newest one loaded, a marker row between the rows from before and after the switch, and the hook that tracks it. Works with any endpoint that answers direction=prev with the rows after a cursor.",
+      "registryDependencies": [
+        "https://data-table.openstatus.dev/r/data-table.json",
+        "https://data-table.openstatus.dev/r/data-table-cell.json",
+        "https://data-table.openstatus.dev/r/data-table-query.json",
+        "button"
+      ],
+      "dependencies": ["lucide-react@^0.469.0"],
+      "files": [
+        {
+          "path": "src/components/data-table/data-table-live/live-button.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/data-table/data-table-live/live-row.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/data-table/data-table-live/live-row-layout.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/hooks/use-live-mode.ts",
+          "type": "registry:hook"
+        }
+      ],
+      "docs": "Add live: field.boolean().default(false) to your filter schema. In the client, take fetchPreviousPage from useInfiniteQuery, call const liveMode = useLiveMode(flatData), and pass toolbarActions={<LiveButton fetchPreviousPage={fetchPreviousPage} />} and renderLiveRow={(props) => liveMode.timestamp && props?.row.original.uuid === liveMode.row?.uuid ? <LiveRow /> : null} to <DataTableInfinite />, imported from @/components/data-table/data-table-live/live-button and live-row. Your endpoint answers direction=prev with the rows newer than cursor. See https://data-table.openstatus.dev/docs/tinybird"
+    },
+    {
       "name": "data-table-example-infinite",
       "type": "registry:block",
       "title": "Example: infinite table",
@@ -1089,6 +1154,11 @@
           "target": "app/example/footer.tsx"
         },
         {
+          "path": "src/examples/infinite/constants.ts",
+          "type": "registry:file",
+          "target": "app/example/constants.ts"
+        },
+        {
           "path": "src/examples/infinite/data.ts",
           "type": "registry:file",
           "target": "app/example/data.ts"
@@ -1105,6 +1175,60 @@
         }
       ],
       "docs": "Start the dev server and open http://localhost:3000/example. The example lives in app/example — edit table-schema.ts to change the columns, or delete the folder once you have your own table."
+    },
+    {
+      "name": "data-table-example-tinybird",
+      "type": "registry:block",
+      "title": "Example: log viewer on Tinybird",
+      "description": "A log viewer at /example/logs reading from Tinybird: the example table with live mode and the timeline chart, a route built on the Tinybird handler, the logs datasource, and a seed script that can keep appending rows for live mode. Installs the infinite example alongside, whose schema and rows it shares.",
+      "registryDependencies": [
+        "https://data-table.openstatus.dev/r/data-table-example-infinite.json",
+        "https://data-table.openstatus.dev/r/data-table-tinybird.json",
+        "https://data-table.openstatus.dev/r/data-table-live.json"
+      ],
+      "files": [
+        {
+          "path": "src/examples/infinite/logs/page.tsx",
+          "type": "registry:page",
+          "target": "app/example/logs/page.tsx"
+        },
+        {
+          "path": "src/examples/infinite/logs/client.tsx",
+          "type": "registry:file",
+          "target": "app/example/logs/client.tsx"
+        },
+        {
+          "path": "src/examples/infinite/logs/schema.ts",
+          "type": "registry:file",
+          "target": "app/example/logs/schema.ts"
+        },
+        {
+          "path": "src/examples/infinite/logs/query-options.ts",
+          "type": "registry:file",
+          "target": "app/example/logs/query-options.ts"
+        },
+        {
+          "path": "src/examples/infinite/logs/tinybird.ts",
+          "type": "registry:file",
+          "target": "app/example/logs/tinybird.ts"
+        },
+        {
+          "path": "src/examples/infinite/logs/seed.ts",
+          "type": "registry:file",
+          "target": "app/example/logs/seed.ts"
+        },
+        {
+          "path": "src/examples/infinite/logs/api/route.ts",
+          "type": "registry:page",
+          "target": "app/example/logs/api/route.ts"
+        },
+        {
+          "path": "src/examples/infinite/logs/logs.datasource",
+          "type": "registry:file",
+          "target": "tinybird/datasources/logs.datasource"
+        }
+      ],
+      "docs": "Start Tinybird Local and deploy the datasource: tb local start, then tb deploy from the tinybird folder. Load rows with npx tsx app/example/logs/seed.ts --follow (it keeps appending one a second for live mode), start the dev server and open http://localhost:3000/example/logs. For Tinybird Cloud, set TINYBIRD_URL and TINYBIRD_TOKEN. See https://data-table.openstatus.dev/docs/tinybird"
     }
   ]
 }
