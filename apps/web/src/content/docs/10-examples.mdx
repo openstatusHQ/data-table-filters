@@ -48,7 +48,7 @@ tb local start
 ```
 
 ```bash
-cd tinybird && tb deploy && cd ..
+(cd tinybird && tb deploy)
 ```
 
 ```bash
@@ -57,11 +57,11 @@ npx tsx app/example/logs/seed.ts --follow
 
 The seed script appends 5,000 rows over the last week, then one new row a second until you stop it. That gives live mode something to follow. Start the dev server and open `/example/logs`.
 
-Neither `TINYBIRD_URL` nor `TINYBIRD_TOKEN` is needed locally: the example defaults to Tinybird Local at `http://localhost:7181` and reads its admin token from there. For Tinybird Cloud, set both:
+Neither `TINYBIRD_URL` nor `TINYBIRD_TOKEN` is needed locally: the example defaults to Tinybird Local at `http://localhost:7181` and reads its admin token from there. For Tinybird Cloud, set both, in your shell or in `.env.local`:
 
 ```bash
-TINYBIRD_URL=https://api.tinybird.co   # or your region's API host
-TINYBIRD_TOKEN=p.ey...                 # a token that can read the datasource
+export TINYBIRD_URL=https://api.tinybird.co   # or your region's API host
+export TINYBIRD_TOKEN=p.ey...                 # a token that can read the datasource
 ```
 
 `tb deploy` deploys the `tinybird` folder as your local workspace's project. If you already have a Tinybird project, copy `tinybird/datasources/logs.datasource` into it instead.
@@ -82,7 +82,7 @@ TINYBIRD_TOKEN=p.ey...                 # a token that can read the datasource
 | `app/example/logs/query-options.ts`     | The query options for `/example/logs/api`                   |
 | `tinybird/datasources/logs.datasource`  | The datasource the route reads                              |
 
-To read your own datasource instead, change `columnMapping` in `app/example/logs/api/route.ts`. See [Tinybird](/docs/tinybird) for every option.
+To read your own datasource instead, change `DATASOURCE` in `app/example/logs/tinybird.ts` and `columnMapping` in `app/example/logs/api/route.ts`. If you keep the seed script, update `toEvent` to match. See [Tinybird](/docs/tinybird) for every option.
 
 ## Building one by hand
 
@@ -248,7 +248,7 @@ function DataTableContent() {
 
 ## Live demos
 
-Every route on this site is one of these setups, running:
+These routes on this site run the setups above:
 
 | Route                  | Pagination      | Data Source           | Live Mode   | Chart       |
 | ---------------------- | --------------- | --------------------- | ----------- | ----------- |
