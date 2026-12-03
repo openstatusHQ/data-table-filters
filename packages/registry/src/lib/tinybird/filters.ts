@@ -1,0 +1,89 @@
+import type {
+  FilterOp,
+  Filters,
+  FilterSelection,
+} from "@dtf/registry/lib/filters";
+import { and, identifier, joinSql, literal, type Sql } from "./sql";
+
+/**
+ * Schema key → ClickHouse column name.
+ *
+ * @example
+ * const columnMapping = {
+ *   level: "level",
+ *   date: "timestamp",
+ *   "timing.dns": "timing_dns",
+ * } satisfies TinybirdColumnMapping;
+ */
+export type TinybirdColumnMapping = Record<string, string>;
+
+/**
+ * One canonical op as ClickHouse SQL.
+ *
+ * Exhaustive over the six `FilterOp` members with no default branch, like
+ * every other engine: a seventh op fails to compile here.
+ */
+export function opToSql(op: FilterOp, column: string): Sql {
+  const col = identifier(column).sql;
+  switch (op.op) {
+    case "substring":
+      // Case-insensitive, matching the other engines. A plain substring
+      // search: `%` and `_` in the value mean themselves, not wildcards.
+      return {
+        sql: `positionCaseInsensitiveUTF8(${col}, ${literal(op.value).sql}) > 0`,
+      };
+
+    case "equals":
+      return { sql: `${col} = ${literal(op.value).sql}` };
+
+    case "oneOf":
+      return {
+        sql: `${col} IN (${joinSql(op.values.map(literal), ", ").sql})`,
+      };
+
+    case "overlaps":
+      // Array column: any member in the set.
+      return {
+        sql: `hasAny(${col}, [${joinSql(op.values.map(literal), ", ").sql}])`,
+      };
+
+    case "numberRange":
+      return {
+        sql: `${col} BETWEEN ${literal(op.min).sql} AND ${literal(op.max).sql}`,
+      };
+
+    case "dateRange":
+      return {
+        sql: `${col} >= ${literal(op.from).sql} AND ${col} <= ${literal(op.to).sql}`,
+      };
+  }
+}
+
+/**
+ * The conditions for `values`, one per filter that applies. A key missing
+ * from the mapping is skipped; the handler refuses such a mapping up front.
+ */
+export function buildConditions(
+  filters: Filters,
+  values: Record<string, unknown>,
+  mapping: TinybirdColumnMapping,
+  selection?: FilterSelection,
+): Sql[] {
+  const conditions: Sql[] = [];
+  for (const op of filters.plan(values, selection)) {
+    const column = mapping[op.key];
+    if (!column) continue;
+    conditions.push(opToSql(op, column));
+  }
+  return conditions;
+}
+
+/** The conditions joined with AND, or `undefined` when there are none. */
+export function buildWhere(
+  filters: Filters,
+  values: Record<string, unknown>,
+  mapping: TinybirdColumnMapping,
+  selection?: FilterSelection,
+): Sql | undefined {
+  return and(buildConditions(filters, values, mapping, selection));
+}

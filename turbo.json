@@ -15,7 +15,7 @@
     "lint": {},
     "typecheck": {},
     "test": {
-      "env": ["DATABASE_URL"]
+      "env": ["DATABASE_URL", "TINYBIRD_URL", "TINYBIRD_TOKEN"]
     }
   }
 }
