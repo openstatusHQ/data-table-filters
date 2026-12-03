@@ -55,6 +55,7 @@ Blocks install by name from the shadcn registry directory; the JSON form `https:
 | `data-table-mcp`               | Agents should query the table over MCP                                                          |
 | `data-table-actions`           | Users need to act on rows — replay, acknowledge, delete (requires drizzle)                       |
 | `data-table-remote`            | The table should render from an API endpoint's manifest, with no per-column code                |
+| `data-table-proxy`             | That endpoint needs an API key: a same-origin route adds it server-side so it never reaches the browser |
 | `data-table-chart`            | A stacked timeline above the table; the endpoint returns `meta.chartData` (Drizzle handler does, or use `bucketChartData`) |
 | `data-table-example-infinite`            | A complete table on screen before any data is wired up — ships app/example and every block it needs |
 
@@ -106,6 +107,14 @@ the capabilities the endpoint implements — everything defaults to off and the
 table degrades rather than rendering empty. Pass `initialManifest` (a build-time
 snapshot or a server prefetch) to skip the round trip before first paint, and
 `transport` for another origin, auth headers, or a plain-JSON API.
+
+If the upstream needs a long-lived API key, never put it in `transport.headers`
+(that runs in the browser). Install `@data-table-filters/data-table-proxy` and
+mount `createTableProxyHandler({ upstream, headers, authorize })` from
+`@/lib/proxy` as `app/api/orders/route.ts` (`export const { GET } = …`) plus
+`app/api/orders/schema/route.ts` (`export { GET } from "../route";`), then point
+the table at `/api/orders/schema`. Pass `authorize` to require a signed-in user:
+without it anyone who can reach the route reads the upstream data with the key.
 
 ## Schema mapping
 

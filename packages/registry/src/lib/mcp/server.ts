@@ -63,44 +63,58 @@ export function createTableMCPHandler<
 >(config: TableMCPConfig<T, R>) {
   const filtersSchema = schemaToZod(config.schema);
 
-  return async function handler(request: Request): Promise<Response> {
-    // A GET opens the standalone SSE stream for server-initiated messages.
-    // This handler has none to send, and it closes its server as soon as the
-    // response is returned — which would hand the client a stream that is
-    // already at EOF, and some clients then reconnect in a loop. The spec's
-    // answer for a server that doesn't offer that stream is 405, so routes can
-    // keep exporting GET and get a correct reply.
-    if (request.method === "GET") {
-      return new Response(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          error: {
-            code: -32000,
-            message:
-              "Method Not Allowed: this server has no standalone SSE stream",
-          },
-          id: null,
-        }),
-        {
-          status: 405,
-          headers: {
-            "content-type": "application/json",
-            allow: "POST, DELETE",
-          },
-        },
-      );
-    }
-
-    const server = createServer(config, filtersSchema);
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    });
-    await server.connect(transport);
-    try {
-      return await transport.handleRequest(request);
-    } finally {
-      await server.close();
-    }
+  return function handler(request: Request): Promise<Response> {
+    return serveStateless(request, () => createServer(config, filtersSchema));
   };
+}
+
+/**
+ * Answer one Streamable HTTP request with a fresh, stateless server.
+ *
+ * Shared by every handler in this block so they agree on transport behaviour.
+ * A GET opens the standalone SSE stream for server-initiated messages. These
+ * handlers have none to send, and they close their server as soon as the
+ * response is returned — which would hand the client a stream that is
+ * already at EOF, and some clients then reconnect in a loop. The spec's
+ * answer for a server that doesn't offer that stream is 405, so routes can
+ * keep exporting GET and get a correct reply.
+ */
+export async function serveStateless(
+  request: Request,
+  createMcpServer: () => McpServer | Promise<McpServer>,
+): Promise<Response> {
+  if (request.method === "GET") return methodNotAllowed();
+
+  const server = await createMcpServer();
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+  });
+  await server.connect(transport);
+  try {
+    return await transport.handleRequest(request);
+  } finally {
+    await server.close();
+  }
+}
+
+/** The 405 every handler in this block gives a GET. See {@link serveStateless}. */
+export function methodNotAllowed(): Response {
+  return new Response(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message: "Method Not Allowed: this server has no standalone SSE stream",
+      },
+      id: null,
+    }),
+    {
+      status: 405,
+      headers: {
+        "content-type": "application/json",
+        allow: "POST, DELETE",
+      },
+    },
+  );
 }

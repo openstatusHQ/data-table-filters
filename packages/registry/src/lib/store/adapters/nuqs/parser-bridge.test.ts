@@ -43,6 +43,18 @@ describe("schemaToNuqsParsers", () => {
     expect(parsers.sort).toBeDefined();
   });
 
+  // Regression: `timing.dns.desc` parsed as column `timing`, ascending.
+  it("parses and serializes a dotted sort key at the last dot", () => {
+    const parsers = schemaToNuqsParsers({ sort: field.sort() });
+    expect(parsers.sort.parse("timing.dns.desc")).toEqual({
+      id: "timing.dns",
+      desc: true,
+    });
+    expect(parsers.sort.serialize({ id: "timing.dns", desc: false })).toBe(
+      "timing.dns.asc",
+    );
+  });
+
   it("handles empty schema", () => {
     const parsers = schemaToNuqsParsers({});
     expect(Object.keys(parsers)).toHaveLength(0);

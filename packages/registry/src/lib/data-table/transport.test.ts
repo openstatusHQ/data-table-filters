@@ -2,12 +2,17 @@ import SuperJSON from "superjson";
 import { describe, expect, it, vi } from "vitest";
 import type { InfiniteQueryResponse } from "./create-query-options";
 import {
+  authFailureMessage,
+  authSchemeFromHeader,
+  autoParser,
   coerceRowTimestamps,
+  DataTableAuthError,
   DataTableFetchError,
   jsonParser,
   offsetPagination,
   opaqueCursorPagination,
   resolveUrl,
+  reviveListPayload,
   schemaJsonParser,
   superjsonParser,
   timestampCursorPagination,
@@ -163,6 +168,105 @@ describe("transportFetch", () => {
     expect(error.message).toContain("Could not parse");
     expect(error.cause).toBeDefined();
   });
+
+  it.each([401, 403])(
+    "throws DataTableAuthError on %i, still a DataTableFetchError",
+    async (status) => {
+      const fetchMock = vi.fn(
+        async () =>
+          new Response("denied", {
+            status,
+            headers: { "www-authenticate": 'Bearer realm="logs"' },
+          }),
+      );
+
+      const error = await transportFetch("/api/logs", {
+        fetch: fetchMock as unknown as typeof fetch,
+      }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(DataTableAuthError);
+      expect(error).toBeInstanceOf(DataTableFetchError);
+      expect(error.status).toBe(status);
+      expect(error.scheme).toBe("Bearer");
+      expect(error.body).toBe("denied");
+    },
+  );
+
+  it("words a 401 as missing credentials and a 403 as refused", async () => {
+    const messageFor = async (status: number, statusText: string) => {
+      const fetchMock = vi.fn(
+        async () => new Response("", { status, statusText }),
+      );
+      const error = await transportFetch("/api/logs", {
+        fetch: fetchMock as unknown as typeof fetch,
+      }).catch((e) => e);
+      return (error as Error).message;
+    };
+
+    const unauthorized = await messageFor(401, "Unauthorized");
+    expect(unauthorized).toContain("needs credentials");
+    expect(unauthorized).toContain("401 Unauthorized");
+    expect(unauthorized).not.toContain("refused");
+
+    const forbidden = await messageFor(403, "Forbidden");
+    expect(forbidden).toContain("refused");
+    expect(forbidden).toContain("403 Forbidden");
+    expect(forbidden).toContain("the server does not grant access to it");
+    // A 403 can answer an anonymous request too, so nothing assumes
+    // credentials were sent.
+    expect(forbidden).not.toContain("credentials");
+    expect(forbidden).not.toContain("needs credentials");
+  });
+
+  it("leaves scheme undefined when there is no WWW-Authenticate", async () => {
+    const fetchMock = vi.fn(async () => new Response("", { status: 401 }));
+
+    const error = await transportFetch("/api/logs", {
+      fetch: fetchMock as unknown as typeof fetch,
+    }).catch((e) => e);
+
+    expect(error).toBeInstanceOf(DataTableAuthError);
+    expect(error.scheme).toBeUndefined();
+  });
+
+  it("does not treat other 4xx as an auth failure", async () => {
+    const fetchMock = vi.fn(async () => new Response("", { status: 404 }));
+
+    const error = await transportFetch("/api/logs", {
+      fetch: fetchMock as unknown as typeof fetch,
+    }).catch((e) => e);
+
+    expect(error).toBeInstanceOf(DataTableFetchError);
+    expect(error).not.toBeInstanceOf(DataTableAuthError);
+  });
+});
+
+describe("authFailureMessage", () => {
+  it("omits an empty status text cleanly", () => {
+    expect(authFailureMessage("/x", 401)).toBe(
+      "Request to /x needs credentials (401): none were sent, or they were not valid",
+    );
+    expect(authFailureMessage("/x", 403)).toBe(
+      "Request to /x was refused (403): the server does not grant access to it",
+    );
+  });
+});
+
+describe("authSchemeFromHeader", () => {
+  it("reads the first scheme token", () => {
+    expect(authSchemeFromHeader('Bearer realm="x", error="invalid"')).toBe(
+      "Bearer",
+    );
+    expect(authSchemeFromHeader("Basic")).toBe("Basic");
+    expect(authSchemeFromHeader("  ApiKey,Bearer")).toBe("ApiKey");
+  });
+
+  it("returns undefined for a missing or unusable header", () => {
+    expect(authSchemeFromHeader(null)).toBeUndefined();
+    expect(authSchemeFromHeader("")).toBeUndefined();
+    expect(authSchemeFromHeader('"quoted"')).toBeUndefined();
+    expect(authSchemeFromHeader("x".repeat(51))).toBeUndefined();
+  });
 });
 
 // ── Parsers ─────────────────────────────────────────────────────────────────
@@ -218,6 +322,88 @@ describe("parsers", () => {
       response(JSON.stringify(page({ data: [{ host: "a.com" }] }))),
     );
     expect(parsed.data[0]!.host).toBe("a.com");
+  });
+});
+
+describe("autoParser", () => {
+  const schema = {
+    columns: [
+      { key: "date", kind: "timestamp" },
+      { key: "timing.start", kind: "timestamp" },
+      { key: "host", kind: "string" },
+    ],
+  };
+  const date = new Date("2026-01-02T03:04:05.000Z");
+  const rows = () => [{ date, timing: { start: date }, host: "2026-01-02" }];
+  type Row = { date: unknown; timing: { start: unknown }; host: unknown };
+  const parse = autoParser<Row[], unknown>(schema);
+
+  it("reads a SuperJSON string body, the way this library's handlers send it", async () => {
+    const parsed = await parse(
+      response(JSON.stringify(SuperJSON.stringify(page({ data: rows() })))),
+    );
+    expect(parsed.data[0]!.date).toEqual(date);
+    expect(parsed.data[0]!.timing.start).toEqual(date);
+  });
+
+  it("reads a SuperJSON envelope sent as an object", async () => {
+    const parsed = await parse(
+      response(JSON.stringify(SuperJSON.serialize(page({ data: rows() })))),
+    );
+    expect(parsed.data[0]!.date).toEqual(date);
+    expect(parsed.meta.totalRowCount).toBe(0);
+  });
+
+  it("reads plain JSON and revives ISO and epoch timestamps from the schema", async () => {
+    const parsed = await parse(
+      response(
+        JSON.stringify(
+          page({
+            data: [
+              {
+                date: date.toISOString(),
+                timing: { start: date.getTime() },
+                host: "2026-01-02",
+              },
+            ],
+          }),
+        ),
+      ),
+    );
+    expect(parsed.data[0]!.date).toEqual(date);
+    expect(parsed.data[0]!.timing.start).toEqual(date);
+    // Not a timestamp column, so a date-like string stays a string.
+    expect(parsed.data[0]!.host).toBe("2026-01-02");
+  });
+
+  it("does not mistake a plain payload with a `json` key for an envelope", () => {
+    const payload = { ...page({ data: [{ id: "a" }] }), json: "x" };
+    expect(reviveListPayload(payload, []).data).toEqual([{ id: "a" }]);
+  });
+
+  it("passes a malformed body through for the contract check to report", () => {
+    expect(reviveListPayload({ rows: [] }, ["date"])).toEqual({ rows: [] });
+    expect(reviveListPayload(null, ["date"])).toBeNull();
+  });
+
+  it("works through transportFetch, and a non-JSON body is a parse error", async () => {
+    const ok = await transportFetch<Row[], unknown>("/api", {
+      fetch: (async () =>
+        response(
+          JSON.stringify(
+            page({ data: [{ ...rows()[0]!, date: date.toISOString() }] }),
+          ),
+        )) as unknown as typeof fetch,
+      parseResponse: parse,
+    });
+    expect(ok.data[0]!.date).toEqual(date);
+
+    const error = await transportFetch("/api", {
+      fetch: (async () => response("<html>")) as unknown as typeof fetch,
+      parseResponse: parse,
+    }).catch((e) => e);
+    expect(error).toBeInstanceOf(DataTableFetchError);
+    expect(error.message).toContain("Could not parse");
   });
 });
 

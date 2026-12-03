@@ -1,6 +1,7 @@
 import type { ActionDescriptor } from "@dtf/registry/lib/actions/types";
 import {
   infiniteQueryOptions,
+  isServer,
   keepPreviousData,
   type InfiniteData,
   type QueryClient,
@@ -8,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import type { PaginationStrategy, Transport } from "./transport";
 import {
+  DataTableAuthError,
   resolveUrl,
   timestampCursorPagination,
   transportFetch,
@@ -105,9 +107,39 @@ export type DataTableQueryOptionsConfig<TData, TMeta> = {
     staleTime?: number;
     gcTime?: number;
     refetchOnWindowFocus?: boolean;
+    /**
+     * Replaces the default retry policy outright. The default is the
+     * `QueryClient`'s own retry setting, except that a `DataTableAuthError`
+     * (401/403) is never retried — see {@link retryUnlessAuthError}.
+     */
     retry?: number | boolean;
   };
 };
+
+type RetrySetting =
+  | boolean
+  | number
+  | ((failureCount: number, error: Error) => boolean);
+
+/**
+ * Decide a retry the way React Query would with `base`, except that an auth
+ * failure is never retried: the same request with the same credentials gets
+ * the same 401 or 403, so retrying only delays the message by the backoff
+ * (about seven seconds over React Query's default three attempts).
+ *
+ * `base` undefined means React Query's built-in default: three retries in the
+ * browser, none on the server.
+ */
+export function retryUnlessAuthError(
+  base: RetrySetting | undefined,
+  failureCount: number,
+  error: Error,
+): boolean {
+  if (error instanceof DataTableAuthError) return false;
+  const retry = base ?? (isServer ? 0 : 3);
+  if (typeof retry === "function") return retry(failureCount, error);
+  return typeof retry === "number" ? failureCount < retry : retry;
+}
 
 /**
  * Factory for creating infinite query options for data tables.
@@ -153,9 +185,23 @@ export function createDataTableQueryOptions<TData, TMeta>(
       ...Object.fromEntries(pagination.pageParamKeys.map((key) => [key, null])),
     });
 
+    // The client's own retry default, read when a page is fetched: a
+    // `setQueryDefaults` entry for this key first, then the global default.
+    // The retry callback below has no access to the client, and the queryFn
+    // always runs before it is consulted, so this is how the auth exclusion
+    // layers on top of whatever the app configured instead of replacing it
+    // with a fixed count. Scoped to this options object, i.e. one query.
+    let clientRetry: RetrySetting | undefined;
+
     return infiniteQueryOptions({
       queryKey: [config.queryKeyPrefix, stableKey],
-      queryFn: async ({ pageParam, signal }) => {
+      queryFn: async ({ pageParam, signal, client }) => {
+        clientRetry = (client?.getQueryDefaults([
+          config.queryKeyPrefix,
+          stableKey,
+        ]).retry ?? client?.getDefaultOptions().queries?.retry) as
+          | RetrySetting
+          | undefined;
         const serialize = config.searchParamsSerializer({
           ...pagination.applyPageParam(normalized, pageParam.page),
           ...cleared,
@@ -195,9 +241,10 @@ export function createDataTableQueryOptions<TData, TMeta>(
       ...(config.queryOptions?.gcTime !== undefined
         ? { gcTime: config.queryOptions.gcTime }
         : {}),
-      ...(config.queryOptions?.retry !== undefined
-        ? { retry: config.queryOptions.retry }
-        : {}),
+      retry:
+        config.queryOptions?.retry ??
+        ((failureCount: number, error: Error) =>
+          retryUnlessAuthError(clientRetry, failureCount, error)),
     });
   };
 }

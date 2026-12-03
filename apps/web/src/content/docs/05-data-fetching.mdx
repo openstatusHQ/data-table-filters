@@ -186,10 +186,12 @@ const _dataOptions = createDataTableQueryOptions<ColumnSchema[], MyMeta>({
 | `fetch`         | Global `fetch`                                                                           |
 | `parseResponse` | `superjsonParser()`                                                                      |
 
-Three parsers ship: `superjsonParser()` (the default), `jsonParser()` (the body
-verbatim), and `schemaJsonParser(schema)` — which reads the schema to find the
+Four parsers ship: `superjsonParser()` (the default), `jsonParser()` (the body
+verbatim), `schemaJsonParser(schema)` — which reads the schema to find the
 `timestamp` columns and revives them from ISO strings, so a third-party endpoint
-works without changing its serializer.
+works without changing its serializer — and `autoParser(schema)`, which accepts
+either SuperJSON or plain JSON. `DataTableRemote` uses `autoParser` when no
+`parseResponse` is passed.
 
 A cross-origin `baseUrl` needs CORS on the endpoint.
 

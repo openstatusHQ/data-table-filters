@@ -3,7 +3,7 @@ name: data-table-filters
 description: >
   Install and extend data-table-filters — a React data table system with faceted filters
   (checkbox, input, slider, timerange), sorting, infinite scroll, virtualization, and BYOS
-  state management. Delivered as 15 shadcn registry blocks installable via
+  state management. Delivered as 16 shadcn registry blocks installable via
   `npx shadcn@latest add`. Use when: (1) installing data-table-filters from the shadcn
   registry, (2) adding extension blocks (command palette, AI filters, cell renderers, sheet panel,
   store adapters, schema system, Drizzle helpers, query layer), (3) configuring store
@@ -41,6 +41,7 @@ Install any block via `npx shadcn@latest add @data-table-filters/<block>`. The C
 | **data-table-mcp**               | `@data-table-filters/data-table-mcp`               | MCP server endpoint for AI agents (stateless, serverless-compatible)                                                       |
 | **data-table-actions**           | `@data-table-filters/data-table-actions`           | Row and bulk actions rendered from server metadata (requires drizzle)                                                      |
 | **data-table-remote**            | `@data-table-filters/data-table-remote`            | Headless table driven by an endpoint's manifest — schema, capabilities, row identity                                       |
+| **data-table-proxy**             | `@data-table-filters/data-table-proxy`             | Same-origin route handler that adds an upstream API key server-side, for a key-protected endpoint                          |
 | **data-table-chart**             | `@data-table-filters/data-table-chart`             | Timeline chart over the table: stacked buckets per level, drag to zoom the time filter                                     |
 | **data-table-example-infinite**  | `@data-table-filters/data-table-example-infinite`  | Ready-to-run `/example` route: schema, mock API, infinite table with URL state                                             |
 
@@ -354,6 +355,7 @@ Key points:
 - **Slots can read the resolved manifest.** `commandSlot` and `toolbarActions` take a node or a function of `{ manifest, filterSchema, tableId, refresh, fetchPreviousPage? }`; `sheetSlot` receives the same context as its second argument.
 - **Actions are the host's to draw.** The block does not depend on `data-table-actions`. Wrap it in `DataTableActionsProvider` with `manifest.actions`, pass `extraColumns={[createActionsColumn()]}` (a stable array) and put `DataTableActionsBar` in `floatingBarSlot`. Do this only for a manifest you serve yourself.
 - **Verify an endpoint** with `runEndpointConformance({ url, manifest })` and `formatConformanceReport`. `size` is a target: a group of rows sharing one timestamp cursor value may exceed it.
+- **A long-lived API key belongs in a proxy, never in `transport.headers`** (that runs in the browser; it is for short-lived per-user tokens). Install `@data-table-filters/data-table-proxy`, put ``export const { GET } = createTableProxyHandler({ upstream: "https://api.example.com/orders", headers: () => ({ authorization: `Bearer ${process.env.ORDERS_API_KEY}` }), authorize })`` in `app/api/orders/route.ts` and `export { GET } from "../route";` in `app/api/orders/schema/route.ts`, then render `<DataTableRemote manifestEndpoint="/api/orders/schema" />`. The upstream is fixed by config (only the query string is forwarded), browser cookies and `authorization` are not forwarded unless listed in `forwardHeaders`, and upstream `set-cookie` is stripped. Pass `authorize` to require a signed-in user — without it anyone who can reach the route reads the data with your key.
 
 ## Troubleshooting
 

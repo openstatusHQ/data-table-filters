@@ -1,8 +1,17 @@
 import {
+  createDataTableQueryOptions,
+  DataTableAuthError,
+  jsonParser,
+} from "@dtf/registry/lib/data-table";
+import {
   createTableManifest,
+  TableManifestAuthError,
+  TableManifestError,
   type TableManifest,
 } from "@dtf/registry/lib/table-schema";
-import { describe, expect, it } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import SuperJSON from "superjson";
+import { describe, expect, it, vi } from "vitest";
 import { field } from "../../../lib/store/schema";
 import {
   col,
@@ -12,9 +21,12 @@ import {
 import {
   createRemoteSearchParamsSerializer,
   defaultDataEndpoint,
+  describeAuthFailure,
   schemaIdentity,
   toColumnFilters,
+  withManifestDefaults,
   withoutReservedFilters,
+  withRemoteParser,
 } from "./data-table-remote";
 
 function manifestWith(keys: string[]): TableManifest {
@@ -258,5 +270,240 @@ describe("withoutReservedFilters", () => {
       true,
     ]);
     expect(warnings).toHaveLength(1);
+  });
+});
+
+describe("describeAuthFailure", () => {
+  const rowsError = (scheme?: string) =>
+    new DataTableAuthError({
+      message: "denied",
+      status: 401,
+      url: "/api/logs",
+      ...(scheme ? { scheme } : {}),
+    });
+
+  it("returns null for anything that is not an auth failure", () => {
+    expect(describeAuthFailure(new Error("boom"))).toBeNull();
+    expect(describeAuthFailure(new TableManifestError("bad"))).toBeNull();
+    expect(describeAuthFailure("401")).toBeNull();
+  });
+
+  it("names the bearer scheme from the manifest", () => {
+    const message = describeAuthFailure(rowsError("Basic"), { type: "bearer" });
+    expect(message).toContain("needs credentials");
+    expect(message).toContain("/api/logs answered 401");
+    expect(message).toContain("bearer token");
+    expect(message).toContain("transport.headers");
+    expect(message).toContain("server-side proxy");
+  });
+
+  it("names the apiKey header from the manifest", () => {
+    expect(
+      describeAuthFailure(rowsError(), { type: "apiKey", header: "X-Api-Key" }),
+    ).toContain('API key in the "X-Api-Key" header');
+  });
+
+  it("falls back to the WWW-Authenticate scheme", () => {
+    expect(describeAuthFailure(rowsError("Bearer"))).toContain(
+      '"Bearer" credentials',
+    );
+    expect(
+      describeAuthFailure(rowsError("Bearer"), { type: "none" }),
+    ).toContain('"Bearer" credentials');
+  });
+
+  it("says only 'credentials' when nothing names a scheme", () => {
+    expect(describeAuthFailure(rowsError())).toContain("expects credentials.");
+  });
+
+  it("describes a manifest auth failure too", () => {
+    const error = new TableManifestAuthError({
+      status: 403,
+      url: "/api/logs/schema",
+      scheme: "Bearer",
+    });
+    expect(describeAuthFailure(error)).toContain(
+      "/api/logs/schema answered 403",
+    );
+  });
+});
+
+describe("describeAuthFailure on a 403", () => {
+  const forbidden = new DataTableAuthError({
+    message: "denied",
+    status: 403,
+    url: "/api/logs",
+    scheme: "Bearer",
+  });
+
+  it("says the credentials were refused, not missing", () => {
+    const message = describeAuthFailure(forbidden, { type: "bearer" });
+    expect(message).toContain("/api/logs answered 403");
+    expect(message).toContain("refused");
+    expect(message).toContain("permissions");
+  });
+
+  it("does not tell a signed-in user to add a token", () => {
+    const message = describeAuthFailure(forbidden, { type: "bearer" })!;
+    expect(message).not.toContain("needs credentials");
+    expect(message).not.toContain("transport.headers");
+    expect(message).not.toContain("bearer token");
+  });
+
+  it("words a manifest 403 the same way", () => {
+    const message = describeAuthFailure(
+      new TableManifestAuthError({ status: 403, url: "/api/logs/schema" }),
+    )!;
+    expect(message).toContain("/api/logs/schema answered 403");
+    expect(message).toContain("refused");
+    expect(message).not.toContain("transport.headers");
+    // A 403 can answer an anonymous request: nothing claims credentials
+    // were sent or understood.
+    expect(message).not.toContain("understood");
+    expect(message).toContain("if the request carried credentials");
+  });
+});
+
+describe("withManifestDefaults", () => {
+  const defaults = { sort: { id: "date", desc: true }, size: 25 };
+
+  it("fills sort and size the search state leaves unset", () => {
+    expect(withManifestDefaults({ level: null, sort: null }, defaults)).toEqual(
+      { level: null, sort: { id: "date", desc: true }, size: 25 },
+    );
+  });
+
+  it("keeps an explicit sort and size", () => {
+    const search = { sort: { id: "host", desc: false }, size: 10 };
+    expect(withManifestDefaults(search, defaults)).toBe(search);
+  });
+
+  it("returns the same object when the manifest has no defaults", () => {
+    const search = { sort: null };
+    expect(withManifestDefaults(search, undefined)).toBe(search);
+    expect(withManifestDefaults(search, { columnVisibility: {} })).toBe(search);
+  });
+
+  it("leaves size alone under a host pagination strategy", () => {
+    expect(
+      withManifestDefaults({ sort: null }, defaults, { fillSize: false }),
+    ).toEqual({ sort: { id: "date", desc: true } });
+  });
+
+  it("sends the defaults on the first request", async () => {
+    const manifest = createTableManifest({
+      schema: createTableSchema({
+        date: col.timestamp().label("Date").sortable(),
+        host: col.string().label("Host"),
+      }),
+      primaryKey: "host",
+      defaults,
+    });
+    const filterSchema = generateFilterSchema(
+      createTableSchema.fromJSON(manifest.schema).definition,
+      { sort: field.sort() },
+    );
+    const requests: string[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      requests.push(url);
+      return Response.json({
+        data: [],
+        meta: {
+          totalRowCount: 0,
+          filterRowCount: 0,
+          chartData: [],
+          facets: {},
+        },
+        nextCursor: null,
+        prevCursor: null,
+      });
+    });
+    const options = createDataTableQueryOptions<
+      Record<string, unknown>[],
+      unknown
+    >({
+      queryKeyPrefix: "remote",
+      apiEndpoint: "/api/logs",
+      searchParamsSerializer: createRemoteSearchParamsSerializer(
+        filterSchema.definition,
+      ),
+      transport: {
+        fetch: fetchMock as unknown as typeof fetch,
+        parseResponse: jsonParser(),
+      },
+    });
+    await new QueryClient().fetchInfiniteQuery(
+      options(
+        withManifestDefaults({ sort: null, host: null }, manifest.defaults),
+      ),
+    );
+    const params = new URL(requests[0]!, "http://x").searchParams;
+    expect(params.get("sort")).toBe("date.desc");
+    expect(params.get("size")).toBe("25");
+  });
+});
+
+describe("withRemoteParser", () => {
+  const manifest = createTableManifest({
+    schema: createTableSchema({
+      id: col.string().label("ID"),
+      created_at: col.timestamp().label("Created"),
+    }),
+    primaryKey: "id",
+  });
+  const at = new Date("2026-01-02T03:04:05.000Z");
+  const payload = {
+    data: [{ id: "a", created_at: at }],
+    meta: { totalRowCount: 1, filterRowCount: 1, chartData: [], facets: {} },
+    nextCursor: null,
+    prevCursor: null,
+  };
+
+  async function fetchRows(body: string, parseResponse?: typeof jsonParser) {
+    const transport = withRemoteParser(
+      {
+        fetch: (async () =>
+          new Response(body, {
+            headers: { "content-type": "application/json" },
+          })) as unknown as typeof fetch,
+        ...(parseResponse ? { parseResponse: parseResponse() } : {}),
+      },
+      manifest.schema,
+    );
+    const options = createDataTableQueryOptions<
+      Record<string, unknown>[],
+      unknown
+    >({
+      queryKeyPrefix: "remote",
+      apiEndpoint: "/api/rows",
+      searchParamsSerializer: () => "",
+      transport,
+    });
+    const data = await new QueryClient().fetchInfiniteQuery(options({}));
+    return data.pages[0]!.data;
+  }
+
+  it("reads a SuperJSON body, as this library's handlers send it", async () => {
+    const rows = await fetchRows(JSON.stringify(SuperJSON.stringify(payload)));
+    expect(rows[0]!.created_at).toEqual(at);
+  });
+
+  it("reads plain JSON with ISO timestamps, reviving them from the schema", async () => {
+    const rows = await fetchRows(JSON.stringify(payload));
+    expect(rows[0]!.created_at).toBeInstanceOf(Date);
+    expect(rows[0]!.created_at).toEqual(at);
+    expect(rows[0]!.id).toBe("a");
+  });
+
+  it("lets an explicit parseResponse win", async () => {
+    const rows = await fetchRows(JSON.stringify(payload), jsonParser);
+    expect(rows[0]!.created_at).toBe(at.toISOString());
+  });
+
+  it("keeps the rest of the host's transport", () => {
+    const headers = { authorization: "Bearer t" };
+    const transport = withRemoteParser({ headers }, manifest.schema);
+    expect(transport.headers).toBe(headers);
+    expect(transport.parseResponse).toBeTypeOf("function");
   });
 });

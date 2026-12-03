@@ -118,6 +118,15 @@ Pass `initialManifest` (a build-time snapshot, or a server prefetch) to skip the
 round trip before first paint, and `transport` for another origin, auth headers,
 or a plain-JSON API.
 
+If the upstream needs a long-lived API key, it must not go in `transport.headers`
+(that runs in the browser — it is for short-lived per-user tokens). Install
+`@data-table-filters/data-table-proxy` and mount `createTableProxyHandler` from
+`@/lib/proxy` in the app: `export const { GET } = createTableProxyHandler({ upstream, headers, authorize })`
+in `app/api/orders/route.ts`, `export { GET } from "../route";` in
+`app/api/orders/schema/route.ts`, then point the table at `/api/orders/schema`.
+Always pass `authorize` unless the data is public: without it anyone who can
+reach the route reads the upstream data with the key.
+
 **Unknown data shape:** install `data-table` + `data-table-schema`, then render
 `<DataTableAuto data={json} />` — columns, filters, and sheet fields are inferred
 from the data.

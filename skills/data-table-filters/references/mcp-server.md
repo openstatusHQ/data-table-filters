@@ -8,12 +8,14 @@ Expose any data-table-filters table as an MCP endpoint. AI agents discover the s
 
 ## Library Exports (`@/lib/mcp`)
 
-| Export                    | Purpose                                                      |
-| ------------------------- | ------------------------------------------------------------ |
-| `createTableMCPHandler()` | Factory — returns a `(Request) => Promise<Response>` handler |
-| `TableMCPConfig`          | Config type for the handler factory                          |
-| `GetDataOptions`          | Input type for the `getData` callback                        |
-| `GetDataResult`           | Return type for the `getData` callback                       |
+| Export                                | Purpose                                                      |
+| ------------------------------------- | ------------------------------------------------------------ |
+| `createTableMCPHandler()`             | Factory — returns a `(Request) => Promise<Response>` handler |
+| `createTableMCPHandlerFromManifest()` | Same, with the tool derived from a manifest URL              |
+| `TableMCPConfig`                      | Config type for the handler factory                          |
+| `TableMCPManifestConfig`              | Config type for the manifest-URL factory                     |
+| `GetDataOptions`                      | Input type for the `getData` callback                        |
+| `GetDataResult`                       | Return type for the `getData` callback                       |
 
 Internals (not exported): `schemaToZod` (FieldConfig → Zod), `deserializeFilters` (timestamp number → Date).
 
@@ -133,6 +135,31 @@ export { handler as POST, handler as GET, handler as DELETE };
 
 Must export POST, GET, and DELETE for Streamable HTTP spec compliance.
 
+### From a Manifest URL
+
+When an endpoint already serves a table manifest (see the headless reference), skip the TypeScript schema: `createTableMCPHandlerFromManifest` fetches the manifest server-side, derives `query_table` from its columns, and answers calls by `GET`ting the data URL with the wire contract's query encoding. Plain-JSON and SuperJSON responses both work. Installs `data-table-schema` and `data-table-query` as dependencies.
+
+```ts
+// app/api/orders-mcp/route.ts
+import { createTableMCPHandlerFromManifest } from "@/lib/mcp";
+
+const handler = createTableMCPHandlerFromManifest({
+  name: "orders",
+  manifestUrl: "https://api.example.com/orders/schema",
+  // dataUrl defaults to manifestUrl minus a trailing /schema (path only; query kept)
+  headers: () => ({ "x-api-key": process.env.ORDERS_API_KEY ?? "" }),
+  authorize: async () => !!(await getSession()), // your own session check
+  // manifestTtlMs: 300_000 (default; 0 = no cache)
+});
+
+export { handler as POST, handler as GET, handler as DELETE };
+```
+
+- **Without `authorize`, the route is open: anyone who can reach it reads the upstream table with the server's credentials.** `authorize: (request) => boolean | Response | Promise<boolean | Response>` runs before anything else; `false` → 401 JSON, a `Response` is returned as-is.
+- `headers` (`HeadersInit | (() => HeadersInit | Promise<HeadersInit>)`) go upstream only; never into tool results, errors or logs. Every error message is fixed text plus at most the HTTP status (no URL, header value, upstream body or key from the response). Upstream 401/403 → "The upstream … endpoint rejected the credentials (HTTP <status>). Check the headers configured for this MCP server."
+- Capabilities gate the tool: `format: "metadata"` only with `facets` (limited to `facetedColumns`), `total`/`totalRowCount` only when declared, `sort` only over sortable columns. `cursor` takes the previous result's `nextCursor` (string or number). The manifest's `defaults.sort` / `defaults.size` are sent when the call omits them.
+- A manifest that cannot be loaded is a JSON-RPC error (HTTP 502); it is not cached.
+
 ## Config
 
 | Option        | Type                     | Default        | Description                        |
@@ -147,7 +174,7 @@ Must export POST, GET, and DELETE for Streamable HTTP spec compliance.
 | Parameter | Type    | Default  | Description                                           |
 | --------- | ------- | -------- | ----------------------------------------------------- |
 | `filters` | object? | `{}`     | Auto-generated from BYOS schema (includes pagination) |
-| `format`  | enum    | `"json"` | `"json"` or `"stats"`                                 |
+| `format`  | enum    | `"json"` | `"json"` or `"metadata"`                              |
 
 Pagination is handled via filter fields: `cursor` (Unix ms timestamp), `size` (rows per page, default 40), `direction` (`"prev"` or `"next"`). Sorting via `sort` (e.g. `{ id: "latency", desc: true }`).
 
@@ -172,7 +199,7 @@ All filter fields are optional. Timestamps are deserialized from Unix ms to `Dat
 { "rows": [...], "total": 1234 }
 ```
 
-**stats** (facets only, no rows):
+**metadata** (facets only, no rows):
 
 ```json
 {
@@ -210,6 +237,7 @@ src/lib/mcp/
   schema-to-zod.ts  – FieldConfig → Zod (internal)
   deserialize.ts    – timestamp number → Date (internal)
   server.ts         – createTableMCPHandler() factory
+  from-manifest.ts  – createTableMCPHandlerFromManifest() factory
   index.ts          – Barrel exports
   __tests__/        – Unit tests for handler, schema-to-zod, deserialize
 

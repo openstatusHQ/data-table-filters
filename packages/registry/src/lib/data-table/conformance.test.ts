@@ -435,6 +435,24 @@ describe("runEndpointConformance", () => {
     expect(check(report, "facets").status).toBe("pass");
   });
 
+  it("does not count inherited members as computed facets", async () => {
+    // `"constructor" in {}` is true: a missing facet for such a column passed.
+    const report = await runEndpointConformance({
+      url: "https://api.example.com/logs",
+      manifest: {
+        ...manifest({ facets: true }),
+        capabilities: {
+          ...manifest({ facets: true }).capabilities,
+          facetedColumns: ["constructor", "toString"],
+        },
+      },
+      fetch: endpoint({ facets: {} }).fetch,
+    });
+    expect(check(report, "facets").status).toBe("fail");
+    expect(check(report, "facets").detail).toContain("constructor");
+    expect(check(report, "facets").detail).toContain("toString");
+  });
+
   it("skips the facet check when facets are not declared", async () => {
     const report = await runEndpointConformance({
       url: "https://api.example.com/logs",
@@ -443,6 +461,162 @@ describe("runEndpointConformance", () => {
     });
 
     expect(check(report, "facets").status).toBe("skip");
+  });
+
+  it("passes declared row counts the endpoint sends", async () => {
+    const report = await runEndpointConformance({
+      url: "https://api.example.com/logs",
+      manifest: manifest({ totalRowCount: true, filterRowCount: true }),
+      fetch: endpoint().fetch,
+    });
+
+    expect(check(report, "row-counts").status).toBe("pass");
+  });
+
+  it("catches a declared row count the endpoint omits", async () => {
+    const report = await runEndpointConformance({
+      url: "https://api.example.com/logs",
+      manifest: manifest({ totalRowCount: true, filterRowCount: true }),
+      fetch: endpoint({ meta: { filterRowCount: undefined } }).fetch,
+    });
+
+    // The contract only warns about it, so the shape check still passes;
+    // this is the check that holds the endpoint to its manifest.
+    expect(check(report, "response-shape").status).toBe("pass");
+    expect(check(report, "row-counts").status).toBe("fail");
+    expect(check(report, "row-counts").detail).toBe(
+      "declared but not sent as a number: meta.filterRowCount",
+    );
+    expect(report.ok).toBe(false);
+  });
+
+  it("catches a declared row count sent as something other than a number", async () => {
+    const report = await runEndpointConformance({
+      url: "https://api.example.com/logs",
+      manifest: manifest({ totalRowCount: true }),
+      fetch: endpoint({ meta: { totalRowCount: "100" } }).fetch,
+    });
+
+    expect(check(report, "row-counts").status).toBe("fail");
+    expect(check(report, "row-counts").detail).toContain("meta.totalRowCount");
+  });
+
+  it("only requires the row counts the manifest declares", async () => {
+    const report = await runEndpointConformance({
+      url: "https://api.example.com/logs",
+      manifest: manifest({ totalRowCount: true, filterRowCount: false }),
+      fetch: endpoint({ meta: { filterRowCount: undefined } }).fetch,
+    });
+
+    expect(check(report, "row-counts").status).toBe("pass");
+  });
+
+  it("skips the row-count check when no count is declared", async () => {
+    const report = await runEndpointConformance({
+      url: "https://api.example.com/logs",
+      manifest: manifest({ totalRowCount: false, filterRowCount: false }),
+      fetch: endpoint({
+        meta: { totalRowCount: undefined, filterRowCount: undefined },
+      }).fetch,
+    });
+
+    expect(check(report, "row-counts").status).toBe("skip");
+  });
+
+  it("fails facets sent as a non-object without throwing", async () => {
+    const report = await runEndpointConformance({
+      url: "https://api.example.com/logs",
+      manifest: manifest({ facets: true }),
+      fetch: endpoint({ facets: 5 as unknown as Record<string, unknown> })
+        .fetch,
+    });
+
+    expect(check(report, "response-shape").status).toBe("fail");
+    expect(check(report, "facets").status).toBe("fail");
+  });
+
+  it.each([
+    ["null", null],
+    ["a string", "nope"],
+    ["an array", []],
+    ["`data` that is not an array", { data: "x", meta: {}, nextCursor: null }],
+  ])(
+    "fails paging, without throwing, when the second page is %s",
+    async (_, secondPage) => {
+      const fake = endpoint();
+      const report = await runEndpointConformance({
+        url: "https://api.example.com/logs",
+        manifest: manifest(),
+        fetch: (async (input: string, init?: RequestInit) =>
+          new URLSearchParams(input.split("?")[1]).has("cursor")
+            ? Response.json(secondPage)
+            : fake.fetch(input, init)) as unknown as typeof fetch,
+      });
+
+      expect(check(report, "paging").status).toBe("fail");
+      expect(check(report, "paging").detail).toContain("contract");
+    },
+  );
+
+  describe("timeouts", () => {
+    /** Never answers, but rejects once the caller's signal aborts. */
+    const hangingFetch = (async (_input: string, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(init.signal!.reason),
+        );
+      })) as unknown as typeof fetch;
+
+    it("fails a request that never answers instead of hanging", async () => {
+      const report = await runEndpointConformance({
+        url: "https://api.example.com/logs",
+        manifest: manifest(),
+        fetch: hangingFetch,
+        timeoutMs: 50,
+      });
+
+      expect(check(report, "responds").status).toBe("fail");
+      expect(check(report, "responds").detail).toBe("no response within 0.05s");
+    });
+
+    it("also times out a fetch that ignores the signal", async () => {
+      const report = await runEndpointConformance({
+        url: "https://api.example.com/logs",
+        manifest: manifest(),
+        fetch: (() => new Promise(() => {})) as unknown as typeof fetch,
+        timeoutMs: 50,
+      });
+
+      expect(check(report, "responds").detail).toBe("no response within 0.05s");
+    });
+
+    it("times out a body that never finishes", async () => {
+      const report = await runEndpointConformance({
+        url: "https://api.example.com/logs",
+        manifest: manifest(),
+        fetch: endpoint().fetch,
+        parse: () => new Promise(() => {}),
+        timeoutMs: 50,
+      });
+
+      expect(check(report, "responds").detail).toBe("no response within 0.05s");
+    });
+
+    it("passes the signal to fetch on every request", async () => {
+      const signals: (AbortSignal | undefined)[] = [];
+      const fake = endpoint();
+      await runEndpointConformance({
+        url: "https://api.example.com/logs",
+        manifest: manifest(),
+        fetch: (async (input: string, init?: RequestInit) => {
+          signals.push(init?.signal ?? undefined);
+          return fake.fetch(input, init);
+        }) as unknown as typeof fetch,
+      });
+
+      expect(signals.length).toBeGreaterThan(1);
+      for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal);
+    });
   });
 
   it("catches a cursor the endpoint ignores", async () => {

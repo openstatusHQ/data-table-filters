@@ -3,6 +3,7 @@ export {
   getMetaPage,
   refreshDataTableQuery,
   resetPagesForRefresh,
+  retryUnlessAuthError,
   type DataTableQueryOptionsConfig,
   type InfiniteQueryMeta,
   type InfiniteQueryResponse,
@@ -30,7 +31,11 @@ export {
   getFacetedUniqueValues,
 } from "./faceted";
 export {
+  authFailureMessage,
+  authSchemeFromHeader,
+  autoParser,
   coerceRowTimestamps,
+  DataTableAuthError,
   DataTableFetchError,
   defaultBaseUrl,
   isSafeKeyPath,
@@ -38,6 +43,7 @@ export {
   offsetPagination,
   opaqueCursorPagination,
   resolveUrl,
+  reviveListPayload,
   schemaJsonParser,
   superjsonParser,
   timestampCursorPagination,

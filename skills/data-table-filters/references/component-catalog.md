@@ -229,6 +229,42 @@ A filterable column keyed `cursor`, `direction`, `size`, `sort`, `uuid`, `live` 
 
 ---
 
+## Key-Protected Endpoint Proxy
+
+**Block:** `data-table-proxy`
+**Install:** `npx shadcn@latest add @data-table-filters/data-table-proxy`
+
+A same-origin route handler for an upstream table API that needs an API key. The key is added server-side, so it never reaches the browser; `transport.headers` is only for short-lived per-user tokens.
+
+```ts
+// app/api/orders/route.ts — rows
+import { createTableProxyHandler } from "@/lib/proxy";
+
+export const { GET } = createTableProxyHandler({
+  upstream: "https://api.example.com/orders", // manifest: `${upstream}/schema`
+  headers: () => ({ authorization: `Bearer ${process.env.ORDERS_API_KEY}` }),
+  authorize: async (request) => !!(await getSession(request)),
+});
+
+// app/api/orders/schema/route.ts — manifest
+export { GET } from "../route";
+```
+
+Then `<DataTableRemote manifestEndpoint="/api/orders/schema" />`.
+
+| Option             | Purpose                                                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `upstream`         | Fixed data URL (absolute http(s), no query). Only the incoming query string is forwarded                                         |
+| `manifestUpstream` | Manifest URL, when it is not `${upstream}/schema`                                                                                |
+| `headers`          | `HeadersInit` or `(request) => HeadersInit \| Promise<HeadersInit>`, evaluated per request                                       |
+| `forwardHeaders`   | Browser headers to forward. By default only `accept` and `if-none-match`: no cookies, no auth                                    |
+| `authorize`        | `(request) => boolean \| Response \| Promise<boolean \| Response>`. `false` → 401, a `Response` is returned as-is                |
+| `timeoutMs`        | Deadline for the upstream request, default `30000`; `0` disables it. Expiry before headers → 504; after, the stream is cut short |
+
+`GET` serves the manifest when the path ends in `/schema` and the rows otherwise; `data` and `manifest` are the same handlers without the routing. GET only (405 otherwise); upstream `set-cookie`, hop-by-hop and CORS headers are stripped; upstream 401/403 pass through; a network failure, or an upstream redirect (never followed), is a 502 that names neither the URL nor any header; an upstream that has not sent its response headers within `timeoutMs` (30 s by default) is aborted and answered with a 504; a body still streaming at the deadline is cut off mid-stream, since the 200 is already sent (the body is never buffered). With `authorize`, a non-empty `forwardHeaders` or a function `headers`, the response may be per-user, so `cache-control` is replaced with `private, no-store`; otherwise the upstream value passes through. **Without `authorize`, anyone who can reach the route reads the upstream data with your key.**
+
+---
+
 ## DataTableInfinite Slot Props Reference
 
 | Prop              | Type              | Where it renders                            |

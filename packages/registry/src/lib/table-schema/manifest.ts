@@ -17,8 +17,97 @@ import type { SchemaJSON } from "./types";
  * `parseTableManifest` treats every field as untrusted and bounded.
  */
 
-/** Bump alongside a migration step in `parseTableManifest`. */
-export const TABLE_MANIFEST_VERSION = 1;
+/**
+ * The manifest spec version, as semver. It versions both the manifest's shape
+ * and the list endpoint's wire contract (`lib/data-table/contract.ts`).
+ *
+ * Every published version has its own immutable JSON Schema file, served at
+ * `https://data-table.openstatus.dev/schema/table-manifest.v<version>.json`.
+ * Patch is a clarification, minor is additive, major is breaking; while the
+ * major is `0`, a minor bump may break and patch carries additive changes too.
+ * See {@link isSupportedManifestVersion} for what this build reads, and
+ * `apps/web/public/schema/README.md` for how a version is released.
+ */
+export const TABLE_MANIFEST_VERSION = "0.0.1";
+
+/**
+ * What manifests carried before the version became semver: the number `1`.
+ * The shape is the same, so it is read as {@link TABLE_MANIFEST_VERSION}.
+ */
+export const LEGACY_TABLE_MANIFEST_VERSION = 1;
+
+type Semver = { major: number; minor: number; patch: number };
+
+/**
+ * The most digits a version component may have. A manifest's `version` comes
+ * from an untrusted endpoint and its components are compared as numbers, so
+ * the cap keeps each one an exact integer (9 digits is far below 2^53) and the
+ * match cheap. It is part of the spec's version format, not an implementation
+ * detail: see `apps/web/public/schema/README.md`.
+ */
+export const MAX_SEMVER_COMPONENT_DIGITS = 9;
+
+/** Plain `MAJOR.MINOR.PATCH`: no leading zeros, no pre-release, no build. */
+const SEMVER_COMPONENT = `(0|[1-9]\\d{0,${MAX_SEMVER_COMPONENT_DIGITS - 1}})`;
+const SEMVER = new RegExp(
+  `^${SEMVER_COMPONENT}\\.${SEMVER_COMPONENT}\\.${SEMVER_COMPONENT}$`,
+);
+
+/**
+ * `"1.2.3"` → `{ major: 1, minor: 2, patch: 3 }`; anything else → `null`.
+ *
+ * Accepts plain `MAJOR.MINOR.PATCH` only: no leading zeros, no pre-release or
+ * build suffix, and at most {@link MAX_SEMVER_COMPONENT_DIGITS} (9) digits per
+ * component, so `"999999999.0.0"` parses and `"1000000000.0.0"` does not.
+ */
+export function parseSemver(value: unknown): Semver | null {
+  if (typeof value !== "string") return null;
+  const match = SEMVER.exec(value);
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+  };
+}
+
+/**
+ * True when a client built for spec `current` can read a manifest that says
+ * it is `version`.
+ *
+ * Same major, since within a major every change is additive and unknown fields
+ * are ignored. While the major is `0` a minor bump may break, so a NEWER
+ * version must also share the minor: a `0.0.1` client reads `0.0.9` but not
+ * `0.1.0`. An OLDER version within the major is always read (a breaking 0.x
+ * minor comes with a migration step in `parseTableManifest`), so every
+ * published version within the current major stays readable. A version that
+ * is not plain semver is never supported. The legacy number `1` and a missing
+ * version are `parseTableManifest`'s concern, not this rule's.
+ */
+export function isSupportedManifestVersion(
+  version: unknown,
+  current: string = TABLE_MANIFEST_VERSION,
+): boolean {
+  const theirs = parseSemver(version);
+  const ours = parseSemver(current);
+  if (!theirs || !ours) return false;
+  if (theirs.major !== ours.major) return false;
+  return ours.major !== 0 || theirs.minor <= ours.minor;
+}
+
+/** The versions {@link isSupportedManifestVersion} accepts, for messages. */
+export function describeSupportedManifestVersions(
+  current: string = TABLE_MANIFEST_VERSION,
+): string {
+  const ours = parseSemver(current);
+  if (!ours) return current;
+  if (ours.major !== 0) return `${ours.major}.x.x`;
+  return ours.minor === 0 ? "0.0.x" : `0.0.x to 0.${ours.minor}.x`;
+}
+
+/** Where the JSON Schema for {@link TABLE_MANIFEST_VERSION} is published. */
+export const TABLE_MANIFEST_SCHEMA_URL =
+  "https://data-table.openstatus.dev/schema/table-manifest.v0.0.1.json";
 
 /**
  * What the endpoint can compute.
@@ -87,8 +176,33 @@ export type TableManifestDefaults = {
   columnVisibility?: Record<string, boolean>;
 };
 
+/**
+ * What the data endpoint needs from the caller, by scheme. Never a secret.
+ *
+ * A table pointed at an endpoint that wants a token used to fail with a
+ * generic fetch error and no hint of why. Declaring the scheme lets the client
+ * say "this table needs a bearer token" instead. Absent means `none`.
+ */
+export type TableManifestAuth =
+  | { type: "none" }
+  | { type: "bearer" }
+  | { type: "apiKey"; header: string };
+
+/** An HTTP header field name: an RFC 9110 token. */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+/** True for a string that can be sent as an HTTP header name. */
+export function isValidHeaderName(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= MANIFEST_LIMITS.maxHeaderNameLength &&
+    HEADER_NAME.test(value)
+  );
+}
+
 export type TableManifest = {
-  version: number;
+  version: string;
   schema: SchemaJSON;
   /**
    * The column that identifies a row on the wire.
@@ -109,6 +223,8 @@ export type TableManifest = {
   chart?: TableChartConfig;
   actions?: ActionDescriptor[];
   defaults?: TableManifestDefaults;
+  /** What the data endpoint needs. Absent means no credentials. */
+  auth?: TableManifestAuth;
 };
 
 /**
@@ -126,6 +242,7 @@ export function createTableManifest(config: {
   chart?: TableChartConfig;
   actions?: ActionDescriptor[];
   defaults?: TableManifestDefaults;
+  auth?: TableManifestAuth;
 }): TableManifest {
   const schema =
     "toJSON" in config.schema ? config.schema.toJSON() : config.schema;
@@ -147,7 +264,18 @@ export function createTableManifest(config: {
     ...(config.chart ? { chart: config.chart } : {}),
     ...(config.actions?.length ? { actions: config.actions } : {}),
     ...(config.defaults ? { defaults: config.defaults } : {}),
+    ...(config.auth ? { auth: checkAuth(config.auth) } : {}),
   };
+}
+
+/** Server-side check: a header no client can send is a bug in the server. */
+function checkAuth(auth: TableManifestAuth): TableManifestAuth {
+  if (auth.type === "apiKey" && !isValidHeaderName(auth.header)) {
+    throw new TableManifestError(
+      `auth.header ${JSON.stringify(auth.header)} is not a valid HTTP header name`,
+    );
+  }
+  return auth;
 }
 
 // ── Bounds ──────────────────────────────────────────────────────────────────
@@ -164,6 +292,7 @@ export const MANIFEST_LIMITS = {
   maxKeyLength: 200,
   maxLabelLength: 500,
   maxActions: 50,
+  maxHeaderNameLength: 100,
 } as const;
 
 /**
@@ -192,6 +321,45 @@ export class TableManifestError extends Error {
     super(message, options);
     this.name = "TableManifestError";
   }
+}
+
+/**
+ * The manifest endpoint answered 401 (credentials missing or invalid) or 403
+ * (access refused, whether or not credentials were sent). Distinct from {@link TableManifestError}'s other failures so a
+ * client can say "this table needs credentials" rather than "failed to load".
+ */
+export class TableManifestAuthError extends TableManifestError {
+  readonly status: number;
+  readonly url: string;
+  /** The first scheme in `WWW-Authenticate` (`"Bearer"`), when one was sent. */
+  readonly scheme?: string;
+
+  constructor(args: { status: number; url: string; scheme?: string }) {
+    super(
+      args.status === 403
+        ? `The table manifest at ${args.url} refused the request (403): the server does not grant access to it`
+        : `The table manifest at ${args.url} needs credentials (${args.status}${args.scheme ? `, ${args.scheme}` : ""})`,
+    );
+    this.name = "TableManifestAuthError";
+    this.status = args.status;
+    this.url = args.url;
+    if (args.scheme) this.scheme = args.scheme;
+  }
+}
+
+/**
+ * The first auth scheme named by a `WWW-Authenticate` header, or `undefined`.
+ *
+ * Only the scheme token is read (`Bearer realm="x"` → `"Bearer"`): it is shown
+ * to a developer, and the parameters are server-controlled text with no use
+ * here.
+ */
+export function parseWwwAuthenticateScheme(
+  header: string | null | undefined,
+): string | undefined {
+  if (!header) return undefined;
+  const scheme = header.trim().split(/[\s,]/, 1)[0] ?? "";
+  return isValidHeaderName(scheme) && scheme.length <= 50 ? scheme : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -253,6 +421,29 @@ function parseDefaults(
   }
 
   return Object.keys(defaults).length > 0 ? defaults : undefined;
+}
+
+function parseAuth(
+  value: unknown,
+  warn: (message: string) => void,
+): TableManifestAuth | undefined {
+  if (value === undefined) return undefined;
+  if (isRecord(value)) {
+    if (value.type === "none" || value.type === "bearer") {
+      return { type: value.type };
+    }
+    if (value.type === "apiKey") {
+      if (isValidHeaderName(value.header)) {
+        return { type: "apiKey", header: value.header };
+      }
+      warn("Dropped the auth config: `header` is not a valid HTTP header name");
+      return undefined;
+    }
+  }
+  // An unknown scheme may be one a newer spec added. It only changes what an
+  // auth failure says, so dropping it is safe.
+  warn("Dropped the auth config: unknown or malformed `type`");
+  return undefined;
 }
 
 function parseChart(
@@ -320,6 +511,22 @@ export function parseTableManifest(
 
   if (!isRecord(value)) {
     throw new TableManifestError("Manifest is not an object");
+  }
+
+  // Absent is read as current: manifests written by hand before the field
+  // mattered. The number `1` is what endpoints sent before the version became
+  // semver, and is the same shape. Otherwise the version must be one this
+  // build can read (see `isSupportedManifestVersion`): anything else may be a
+  // breaking change, and a guess at it would render the wrong table rather
+  // than none.
+  if (
+    value.version !== undefined &&
+    value.version !== LEGACY_TABLE_MANIFEST_VERSION &&
+    !isSupportedManifestVersion(value.version)
+  ) {
+    throw new TableManifestError(
+      `Unknown manifest version ${JSON.stringify(value.version)}. This build implements spec ${TABLE_MANIFEST_VERSION} and reads versions ${describeSupportedManifestVersions()}, the legacy number ${LEGACY_TABLE_MANIFEST_VERSION}, or no version.`,
+    );
   }
 
   // `migrateSchemaJSON` already normalizes every descriptor field and brings
@@ -425,6 +632,10 @@ export function parseTableManifest(
       const defaults = parseDefaults(value.defaults, keys);
       return defaults ? { defaults } : {};
     })(),
+    ...(() => {
+      const auth = parseAuth(value.auth, warn);
+      return auth ? { auth } : {};
+    })(),
   };
 }
 
@@ -528,6 +739,16 @@ export async function fetchTableManifest(
     credentials: options?.credentials,
     signal: options?.signal,
   });
+
+  if (response.status === 401 || response.status === 403) {
+    throw new TableManifestAuthError({
+      status: response.status,
+      url,
+      scheme: parseWwwAuthenticateScheme(
+        response.headers.get("www-authenticate"),
+      ),
+    });
+  }
 
   if (!response.ok) {
     throw new TableManifestError(

@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { isServer, QueryClient } from "@tanstack/react-query";
 import { createSerializer, parseAsArrayOf, parseAsString } from "nuqs/server";
 import SuperJSON from "superjson";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,9 +7,14 @@ import {
   getMetaPage,
   refreshDataTableQuery,
   resetPagesForRefresh,
+  retryUnlessAuthError,
   type InfiniteQueryResponse,
 } from "./create-query-options";
-import { offsetPagination, type PaginationStrategy } from "./transport";
+import {
+  DataTableAuthError,
+  offsetPagination,
+  type PaginationStrategy,
+} from "./transport";
 
 type Row = { id: number };
 
@@ -458,5 +463,133 @@ describe("refreshDataTableQuery", () => {
         initialPageParam: { ...opts.initialPageParam, _meta: false },
       }),
     ).toThrow(/_meta: true/);
+  });
+});
+
+describe("default retry policy", () => {
+  const ok = () =>
+    new Response(JSON.stringify(SuperJSON.stringify(page())), {
+      headers: { "content-type": "application/json" },
+    });
+
+  function setup(
+    statuses: number[],
+    queryOptions?: { retry?: number | boolean },
+  ) {
+    let call = 0;
+    const fetchMock = vi.fn(async () => {
+      const status = statuses[Math.min(call++, statuses.length - 1)]!;
+      return status === 200 ? ok() : new Response("no", { status });
+    });
+    const options = createDataTableQueryOptions<Row[], unknown>({
+      queryKeyPrefix: "rows",
+      apiEndpoint: "/api",
+      searchParamsSerializer: () => "",
+      transport: { fetch: fetchMock as unknown as typeof fetch },
+      ...(queryOptions ? { queryOptions } : {}),
+    });
+    return { fetchMock, options };
+  }
+
+  it.each([401, 403])(
+    "does not retry a %i, whatever the client's default",
+    async (status) => {
+      const { fetchMock, options } = setup([status]);
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: 3, retryDelay: 0 } },
+      });
+      await expect(
+        client.fetchInfiniteQuery(options({})),
+      ).rejects.toMatchObject({ name: "DataTableAuthError", status });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("still retries other failures per the client's default", async () => {
+    const { fetchMock, options } = setup([500, 500, 200]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: 2, retryDelay: 0 } },
+    });
+    await client.fetchInfiniteQuery(options({}));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("honours a client default of no retries", async () => {
+    const { fetchMock, options } = setup([500, 200]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryDelay: 0 } },
+    });
+    await expect(client.fetchInfiniteQuery(options({}))).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("prefers key-scoped defaults from setQueryDefaults over global ones", async () => {
+    const { fetchMock, options } = setup([500, 500, 500, 200]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryDelay: 0 } },
+    });
+    client.setQueryDefaults(["rows"], { retry: 3 });
+    await client.fetchInfiniteQuery(options({}));
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    const other = setup([500, 200]);
+    const strict = new QueryClient({
+      defaultOptions: { queries: { retry: 3, retryDelay: 0 } },
+    });
+    strict.setQueryDefaults(["rows"], { retry: false });
+    await expect(
+      strict.fetchInfiniteQuery(other.options({})),
+    ).rejects.toThrow();
+    expect(other.fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("still refuses to retry an auth error under a key-scoped default", async () => {
+    const { fetchMock, options } = setup([401]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retryDelay: 0 } },
+    });
+    client.setQueryDefaults(["rows"], { retry: 3 });
+    await expect(client.fetchInfiniteQuery(options({}))).rejects.toMatchObject({
+      name: "DataTableAuthError",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a caller-supplied retry win", async () => {
+    const { fetchMock, options } = setup([401, 200], { retry: 1 });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retryDelay: 0 } },
+    });
+    await client.fetchInfiniteQuery({ ...options({}), retryDelay: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("retryUnlessAuthError", () => {
+  const auth = new DataTableAuthError({
+    message: "denied",
+    status: 401,
+    url: "/api",
+  });
+  const other = new Error("boom");
+
+  it("never retries an auth failure", () => {
+    expect(retryUnlessAuthError(10, 0, auth)).toBe(false);
+    expect(retryUnlessAuthError(true, 0, auth)).toBe(false);
+    expect(retryUnlessAuthError(() => true, 0, auth)).toBe(false);
+  });
+
+  it("follows numeric, boolean and function settings otherwise", () => {
+    expect(retryUnlessAuthError(1, 0, other)).toBe(true);
+    expect(retryUnlessAuthError(1, 1, other)).toBe(false);
+    expect(retryUnlessAuthError(false, 0, other)).toBe(false);
+    expect(retryUnlessAuthError(true, 99, other)).toBe(true);
+    expect(retryUnlessAuthError((count) => count < 5, 4, other)).toBe(true);
+  });
+
+  it("falls back to React Query's default: three in the browser, none on the server", () => {
+    expect(retryUnlessAuthError(undefined, 0, other)).toBe(!isServer);
+    expect(retryUnlessAuthError(undefined, 2, other)).toBe(!isServer);
+    expect(retryUnlessAuthError(undefined, 3, other)).toBe(false);
   });
 });

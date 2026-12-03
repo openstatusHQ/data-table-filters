@@ -837,12 +837,22 @@
         {
           "path": "src/lib/mcp/deserialize.ts",
           "type": "registry:lib"
+        },
+        {
+          "path": "src/lib/mcp/from-manifest.ts",
+          "type": "registry:lib"
         }
       ],
       "registryDependencies": [
-        "https://data-table.openstatus.dev/r/data-table.json"
+        "https://data-table.openstatus.dev/r/data-table.json",
+        "https://data-table.openstatus.dev/r/data-table-schema.json",
+        "https://data-table.openstatus.dev/r/data-table-query.json"
       ],
-      "dependencies": ["@modelcontextprotocol/sdk@^1.30.0", "zod@^4.3.6"],
+      "dependencies": [
+        "@modelcontextprotocol/sdk@^1.30.0",
+        "superjson@^2.2.2",
+        "zod@^4.3.6"
+      ],
       "docs": "https://data-table.openstatus.dev/docs/mcp"
     },
     {
@@ -931,6 +941,23 @@
         "@tanstack/react-table@^9.2.3",
         "nuqs@^2.3.0"
       ]
+    },
+    {
+      "name": "data-table-proxy",
+      "type": "registry:block",
+      "title": "Data Table Proxy",
+      "description": "A same-origin route handler that forwards a table's data and manifest requests to a key-protected upstream API, adding the key server-side so it never reaches the browser. Fixed upstream, GET only, cookies not forwarded by default, set-cookie stripped, optional authorize hook.",
+      "files": [
+        {
+          "path": "src/lib/proxy/index.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/lib/proxy/proxy.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "docs": "Mount it in two route files: app/api/orders/route.ts with `export const { GET } = createTableProxyHandler({ upstream: \"https://api.example.com/orders\", headers: () => ({ authorization: `Bearer ${process.env.ORDERS_API_KEY}` }), authorize })` from @/lib/proxy, and app/api/orders/schema/route.ts with `export { GET } from \"../route\";`. Then render <DataTableRemote manifestEndpoint=\"/api/orders/schema\" />. Without authorize, anyone who can reach the route reads the upstream data with your key. Upstream requests time out after 30 s by default (timeoutMs, 0 disables; a timeout before the upstream headers arrive is a 504, one while the body streams cuts the stream short), and with authorize, forwardHeaders or a function headers the response is sent as cache-control: private, no-store. See https://data-table.openstatus.dev/docs/headless#key-protected-endpoints"
     },
     {
       "name": "data-table-chart",

@@ -82,6 +82,34 @@ jobs:
       - run: pnpm --filter web db:drizzle:seed-test
       - run: pnpm turbo test
 
+  # The Python reference endpoint, checked two ways: its own tests, and the
+  # conformance CLI against the running server. This is the proof that the
+  # manifest spec can be implemented without TypeScript.
+  reference-server:
+    name: Reference server (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - run: python3 -m unittest -v
+        working-directory: examples/manifest-server-python
+      - name: Conformance against the running server
+        run: |
+          python3 examples/manifest-server-python/server.py --port 8787 &
+          for i in $(seq 1 20); do
+            curl -sf http://127.0.0.1:8787/api/orders/schema > /dev/null && break
+            sleep 0.5
+          done
+          pnpm --filter @dtf/registry conformance http://127.0.0.1:8787/api/orders/schema
+
   format:
     name: Format
     runs-on: ubuntu-latest

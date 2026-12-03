@@ -83,7 +83,15 @@ export type EndpointConformanceOptions = {
   parse?: (response: Response) => Promise<unknown>;
   /** Page size to request. Defaults to 5, to keep the probe cheap. */
   size?: number;
+  /**
+   * How long one request may take, response body included, before it is
+   * recorded as a failure. Defaults to 30 seconds, so an endpoint that never
+   * answers cannot hang the run.
+   */
+  timeoutMs?: number;
 };
+
+export const DEFAULT_CONFORMANCE_TIMEOUT_MS = 30_000;
 
 function record(
   checks: ConformanceCheck[],
@@ -120,6 +128,24 @@ function skip(
   return { id, description, status: "skip", detail };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * A thrown request as one line. An `AbortSignal.timeout` rejects with a
+ * `TimeoutError` whose message does not say how long it waited.
+ */
+export function describeRequestError(
+  cause: unknown,
+  timeoutMs: number,
+): string {
+  if (cause instanceof Error && cause.name === "TimeoutError") {
+    return `no response within ${timeoutMs / 1000}s`;
+  }
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
 function join(url: string, query: string): string {
   if (!query) return url;
   return `${url}${url.includes("?") ? "&" : "?"}${query}`;
@@ -137,20 +163,28 @@ export async function runEndpointConformance(
   const doFetch = options.fetch ?? fetch;
   const parse = options.parse ?? ((response: Response) => response.json());
   const size = options.size ?? 5;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CONFORMANCE_TIMEOUT_MS;
   const { manifest, url } = options;
   const checks: ConformanceCheck[] = [];
 
   const get = async (
     query: string,
   ): Promise<{ payload?: unknown; error?: string }> => {
+    // One signal for the request and its body: a server that sends headers
+    // and then stalls mid-body would otherwise hang `parse`.
+    const signal = AbortSignal.timeout(timeoutMs);
     try {
-      const response = await doFetch(join(url, query));
+      // Raced as well as passed: a custom `fetch` may ignore the signal.
+      const response = await raceSignal(
+        doFetch(join(url, query), { signal }),
+        signal,
+      );
       if (!response.ok) {
         return { error: `${response.status} ${response.statusText}`.trim() };
       }
-      return { payload: await parse(response) };
+      return { payload: await raceSignal(parse(response), signal) };
     } catch (cause) {
-      return { error: cause instanceof Error ? cause.message : String(cause) };
+      return { error: describeRequestError(cause, timeoutMs) };
     }
   };
 
@@ -269,7 +303,10 @@ export async function runEndpointConformance(
   // ── 4. Declared facets are actually computed ─────────────────────────────
 
   if (manifest.capabilities.facets) {
-    const facets = (first.meta?.facets ?? {}) as Record<string, unknown>;
+    // Defensive: `facets` of `5` has already failed the shape check. Own keys
+    // only: `in` would count `constructor` and `toString` as computed.
+    const meta = isRecord(first.meta) ? first.meta : {};
+    const facets = isRecord(meta.facets) ? meta.facets : {};
     const expected =
       manifest.capabilities.facetedColumns ??
       manifest.schema.columns
@@ -284,7 +321,7 @@ export async function runEndpointConformance(
             column.filter?.type === "slider",
         )
         .map((column) => column.key);
-    const absent = expected.filter((key) => !(key in facets));
+    const absent = expected.filter((key) => !Object.hasOwn(facets, key));
     record(
       checks,
       absent.length === 0
@@ -306,7 +343,41 @@ export async function runEndpointConformance(
     );
   }
 
-  // ── 5. Paging forwards advances ──────────────────────────────────────────
+  // ── 5. Declared row counts are actually sent ─────────────────────────────
+
+  const declaredCounts = (["totalRowCount", "filterRowCount"] as const).filter(
+    (key) => manifest.capabilities[key],
+  );
+  if (declaredCounts.length === 0) {
+    record(
+      checks,
+      skip(
+        "row-counts",
+        "sends every row count it claims",
+        "the manifest declares neither `totalRowCount` nor `filterRowCount`",
+      ),
+    );
+  } else {
+    const meta = isRecord(first.meta) ? first.meta : {};
+    // A non-number is already a contract error in the shape check; this one
+    // catches the count that is simply absent, which the contract only warns
+    // about because an endpoint may legitimately not count.
+    const missing = declaredCounts.filter(
+      (key) => typeof meta[key] !== "number",
+    );
+    record(
+      checks,
+      missing.length === 0
+        ? pass("row-counts", "sends every row count it claims")
+        : fail(
+            "row-counts",
+            "sends every row count it claims",
+            `declared but not sent as a number: ${missing.map((key) => `meta.${key}`).join(", ")}`,
+          ),
+    );
+  }
+
+  // ── 6. Paging forwards advances ──────────────────────────────────────────
 
   if (first.nextCursor === null || first.nextCursor === undefined) {
     record(
@@ -334,14 +405,20 @@ export async function runEndpointConformance(
       const secondIssues = validateListResponse(second.payload, {
         capabilities: manifest.capabilities,
       });
-      const nextData = (second.payload as { data?: unknown[] }).data ?? [];
+      // Read nothing off the second page until it is known to be an object
+      // with an array of rows: `null` or `{ data: "x" }` would throw here,
+      // and has already failed the contract check below.
+      const secondData =
+        isRecord(second.payload) && Array.isArray(second.payload.data)
+          ? (second.payload.data as unknown[])
+          : [];
       const firstIds = new Set(
-        (first.data ?? []).map((row) =>
-          String(readPath(row as object, manifest.primaryKey)),
+        (Array.isArray(first.data) ? first.data : []).map((row) =>
+          String(readPath(row, manifest.primaryKey)),
         ),
       );
-      const overlap = nextData.filter((row) =>
-        firstIds.has(String(readPath(row as object, manifest.primaryKey))),
+      const overlap = secondData.filter((row) =>
+        firstIds.has(String(readPath(row, manifest.primaryKey))),
       );
 
       if (!isContractValid(secondIssues)) {
@@ -354,7 +431,10 @@ export async function runEndpointConformance(
             secondIssues,
           ),
         );
-      } else if (nextData.length > 0 && overlap.length === nextData.length) {
+      } else if (
+        secondData.length > 0 &&
+        overlap.length === secondData.length
+      ) {
         // Every row repeated: the cursor was ignored, which is an infinite
         // scroll that never advances.
         record(
@@ -371,7 +451,7 @@ export async function runEndpointConformance(
     }
   }
 
-  // ── 6. Backwards paging, when claimed ────────────────────────────────────
+  // ── 7. Backwards paging, when claimed ────────────────────────────────────
 
   if (!manifest.capabilities.backwardPagination) {
     record(
@@ -416,7 +496,7 @@ export async function runEndpointConformance(
     }
   }
 
-  // ── 7. An unknown parameter does not break the endpoint ──────────────────
+  // ── 8. An unknown parameter does not break the endpoint ──────────────────
 
   const noisy = await get(`size=${size}&__dtf_unknown_param=1`);
   record(
@@ -431,6 +511,28 @@ export async function runEndpointConformance(
   );
 
   return summarize(checks);
+}
+
+/**
+ * `promise`, or a rejection once `signal` aborts — for a custom `fetch` or
+ * `parse` that does not honour the signal itself.
+ */
+function raceSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 /** A cursor or a cell as epoch milliseconds, however the endpoint wrote it. */

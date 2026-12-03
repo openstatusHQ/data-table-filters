@@ -212,6 +212,36 @@ describe("field builders", () => {
     it("returns null for empty string", () => {
       expect(f._config.parse("")).toBeNull();
     });
+
+    // Regression: the direction was read after the *first* dot, so a nested
+    // column key came back as its first segment, ascending.
+    it("reads the direction after the last dot of a dotted column key", () => {
+      expect(f._config.parse("timing.dns.desc")).toEqual({
+        id: "timing.dns",
+        desc: true,
+      });
+      expect(f._config.parse("a.b.c.asc")).toEqual({
+        id: "a.b.c",
+        desc: false,
+      });
+    });
+
+    it("round-trips a dotted column key", () => {
+      const value = { id: "timing.dns", desc: true };
+      expect(f._config.parse(f._config.serialize(value))).toEqual(value);
+    });
+
+    it("takes a value without a direction whole, ascending", () => {
+      expect(f._config.parse("date")).toEqual({ id: "date", desc: false });
+      expect(f._config.parse("timing.dns")).toEqual({
+        id: "timing.dns",
+        desc: false,
+      });
+    });
+
+    it("returns null when only a direction is left", () => {
+      expect(f._config.parse(".desc")).toBeNull();
+    });
   });
 
   // -- fluent API --

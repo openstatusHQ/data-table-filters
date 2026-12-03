@@ -1,0 +1,355 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://data-table.openstatus.dev/schema/table-manifest.v0.0.1.json",
+  "title": "Table manifest v0.0.1",
+  "description": "What a data-table endpoint says about itself: the schema, which column identifies a row, what the server can compute, what may be done to a row, and what credentials the data endpoint needs. Clients must ignore fields they do not know. This file is immutable once published: any change to the spec, however small, is published as a new file with a new `version`. Some rules cannot be expressed here and are checked by the reference parser (parseTableManifest): column keys are unique, `primaryKey`, `chart.columnKey`, `defaults.sort.id` and `defaults.columnVisibility` keys name columns in `schema`, and action ids are unique.",
+  "type": "object",
+  "required": ["version", "schema", "primaryKey"],
+  "properties": {
+    "version": {
+      "description": "The spec version this manifest implements, as semver. It covers the manifest and the list endpoint's wire contract. Patch is a clarification, minor is additive, major is breaking; while the major is 0 a minor bump may be breaking and patch carries additive changes. A client reads any version with its own major, except, while the major is 0, a newer minor; it also reads the legacy number 1 as 0.0.1.",
+      "const": "0.0.1"
+    },
+    "schema": { "$ref": "#/$defs/schemaJSON" },
+    "primaryKey": {
+      "description": "The column whose value identifies a row on the wire. Must be a column key in `schema`.",
+      "$ref": "#/$defs/columnKey"
+    },
+    "rowLabel": {
+      "description": "A human name for a row, as a template over column keys: \"{method} {pathname}\". Used for labels, never for identity.",
+      "type": "string",
+      "maxLength": 500
+    },
+    "capabilities": { "$ref": "#/$defs/capabilities" },
+    "chart": { "$ref": "#/$defs/chart" },
+    "actions": {
+      "type": "array",
+      "maxItems": 50,
+      "items": { "$ref": "#/$defs/action" }
+    },
+    "defaults": { "$ref": "#/$defs/defaults" },
+    "auth": { "$ref": "#/$defs/auth" }
+  },
+  "$defs": {
+    "columnKey": {
+      "description": "A column key. Dotted keys (\"timing.dns\") address nested values; no segment may be __proto__, constructor or prototype.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "not": { "pattern": "(^|\\.)(__proto__|constructor|prototype)(\\.|$)" }
+    },
+    "colorMap": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "schemaJSON": {
+      "description": "The serialized table schema (SchemaJSON).",
+      "type": "object",
+      "required": ["columns"],
+      "properties": {
+        "version": {
+          "description": "The SchemaJSON version. Absent is read as a legacy v0 schema and migrated.",
+          "const": 1
+        },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/column" }
+        }
+      }
+    },
+    "column": {
+      "description": "One column: a descriptor plus the key it is registered under.",
+      "allOf": [{ "$ref": "#/$defs/descriptor" }],
+      "type": "object",
+      "required": ["key", "kind", "label"],
+      "properties": {
+        "key": { "$ref": "#/$defs/columnKey" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 500 }
+      }
+    },
+    "descriptor": {
+      "description": "Everything about a column that survives JSON (ColumnDescriptor). Fields other than `kind` have defaults.",
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "string",
+            "number",
+            "boolean",
+            "timestamp",
+            "enum",
+            "array",
+            "record",
+            "select"
+          ]
+        },
+        "label": { "type": "string", "maxLength": 500 },
+        "description": { "type": "string" },
+        "optional": { "type": "boolean", "default": false },
+        "display": { "$ref": "#/$defs/display" },
+        "size": { "type": "number" },
+        "minSize": { "type": "number" },
+        "hidden": { "type": "boolean", "default": false },
+        "enableHiding": { "type": "boolean", "default": true },
+        "hideHeader": { "type": "boolean", "default": false },
+        "resizable": { "type": "boolean", "default": false },
+        "sortable": { "type": "boolean", "default": false },
+        "filter": {
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/filter" }],
+          "default": null
+        },
+        "sheet": {
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/sheet" }],
+          "default": null
+        },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "enumValues": {
+          "description": "Required when `kind` is \"enum\".",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "arrayItem": {
+          "description": "Required when `kind` is \"array\": the item's descriptor.",
+          "$ref": "#/$defs/descriptor"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "kind": { "const": "enum" } },
+            "required": ["kind"]
+          },
+          "then": { "required": ["enumValues"] }
+        },
+        {
+          "if": {
+            "properties": { "kind": { "const": "array" } },
+            "required": ["kind"]
+          },
+          "then": { "required": ["arrayItem"] }
+        }
+      ]
+    },
+    "display": {
+      "description": "How cells render. Absent means the default for the column's kind.",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "enum": [
+            "text",
+            "code",
+            "boolean",
+            "star",
+            "badge",
+            "timestamp",
+            "number",
+            "bar",
+            "heatmap",
+            "gauge",
+            "status-code",
+            "level-indicator"
+          ]
+        },
+        "unit": { "type": "string" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "color": { "type": "string" },
+        "colorMap": { "$ref": "#/$defs/colorMap" }
+      }
+    },
+    "filter": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["input", "checkbox", "slider", "timerange"] },
+        "defaultOpen": { "type": "boolean", "default": false },
+        "commandDisabled": { "type": "boolean", "default": false },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "value"],
+            "properties": {
+              "label": { "type": "string" },
+              "value": { "type": ["string", "number", "boolean"] }
+            }
+          }
+        },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "unit": { "type": "string" },
+        "presets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "shortcut", "from", "to"],
+            "properties": {
+              "label": { "type": "string" },
+              "shortcut": { "type": "string" },
+              "from": { "description": "ISO 8601 instant.", "type": "string" },
+              "to": { "description": "ISO 8601 instant.", "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "sheet": {
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "className": { "type": "string" },
+        "skeletonClassName": { "type": "string" }
+      }
+    },
+    "provenance": {
+      "description": "How the column came to be. Absent means {\"source\": \"manual\"}.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["source"],
+          "properties": { "source": { "const": "manual" } }
+        },
+        {
+          "type": "object",
+          "required": ["source", "preset", "args"],
+          "properties": {
+            "source": { "const": "preset" },
+            "preset": { "type": "string" },
+            "args": { "type": "array" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["source", "rule"],
+          "properties": {
+            "source": { "const": "inferred" },
+            "rule": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "capabilities": {
+      "description": "What the endpoint can compute. Absent, or any absent flag, means false.",
+      "type": "object",
+      "properties": {
+        "facets": { "type": "boolean", "default": false },
+        "facetedColumns": {
+          "description": "The columns the server can facet. Absent means every filterable column.",
+          "type": "array",
+          "items": { "type": "string", "maxLength": 200 }
+        },
+        "totalRowCount": { "type": "boolean", "default": false },
+        "filterRowCount": { "type": "boolean", "default": false },
+        "chart": { "type": "boolean", "default": false },
+        "backwardPagination": { "type": "boolean", "default": false },
+        "actions": { "type": "boolean", "default": false }
+      }
+    },
+    "chart": {
+      "description": "How the timeline chart is drawn. Present when capabilities.chart is true.",
+      "type": "object",
+      "required": ["columnKey", "series"],
+      "properties": {
+        "columnKey": {
+          "description": "The timestamp column the buckets are over.",
+          "type": "string"
+        },
+        "series": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "required": ["key"],
+            "properties": {
+              "key": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "label": { "type": "string" },
+              "color": { "type": "string" }
+            }
+          }
+        },
+        "intervalMs": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "action": {
+      "description": "A row action the client may render (ActionDescriptor).",
+      "type": "object",
+      "required": ["id", "label", "scope", "href"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "scope": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "enum": ["row", "bulk", "filter"] }
+        },
+        "variant": { "enum": ["default", "destructive"] },
+        "confirm": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "href": {
+          "description": "Where to POST. A root-relative path, or an absolute http(s) URL on an origin the client allow-lists.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "allOf": [
+            { "pattern": "^[^\\u0000-\\u001F\\u007F]*$" },
+            { "pattern": "^(/(?![/\\\\])|https?://)" }
+          ]
+        },
+        "maxIds": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "properties": {
+        "sort": {
+          "type": "object",
+          "required": ["id"],
+          "properties": {
+            "id": { "type": "string" },
+            "desc": { "type": "boolean", "default": false }
+          }
+        },
+        "size": { "type": "integer", "minimum": 1 },
+        "columnVisibility": {
+          "type": "object",
+          "additionalProperties": { "type": "boolean" }
+        }
+      }
+    },
+    "auth": {
+      "description": "What the data endpoint needs from the caller, by scheme. Never a secret. Absent means none.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "none" } }
+        },
+        {
+          "description": "Authorization: Bearer <token>.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "bearer" } }
+        },
+        {
+          "description": "An API key sent in the named request header.",
+          "type": "object",
+          "required": ["type", "header"],
+          "properties": {
+            "type": { "const": "apiKey" },
+            "header": {
+              "description": "An HTTP header name (RFC 9110 token).",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
