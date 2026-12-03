@@ -426,7 +426,8 @@ export function createTableMCPHandlerFromManifest(
           const shared = viewBase
             ? {
                 viewUrl: buildViewUrl(viewBase, tool.filterSchema, asked),
-                // What the link held, so the agent knows what it just ran.
+                // The filters that ran: the link's, with the call's `filters`
+                // laid over them.
                 ...(view !== undefined
                   ? { filters: filtersToToolInput(tool.filterSchema, asked) }
                   : {}),

@@ -61,7 +61,8 @@ function createServer<T extends SchemaDefinition, R = Record<string, unknown>>(
         const shared = viewBase
           ? {
               viewUrl: buildViewUrl(viewBase, config.schema, filters),
-              // What the link held, so the agent knows what it just ran.
+              // The filters that ran: the link's, with the call's `filters`
+              // laid over them.
               ...(view !== undefined
                 ? { filters: filtersToToolInput(config.schema, filters) }
                 : {}),
