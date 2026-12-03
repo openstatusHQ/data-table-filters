@@ -260,7 +260,7 @@ describe.skipIf(!hasDatabase)("createDrizzleHandler", () => {
       expect(dates).toEqual([...dates].sort((a, b) => b - a));
     });
 
-    it("empty result → nextCursor null, prevCursor a fresh timestamp", async () => {
+    it("empty result without a cursor → nextCursor null, prevCursor now", async () => {
       const before = Date.now();
       const result = await createHandler().execute({
         host: "no-such-host.example.com",
@@ -271,10 +271,25 @@ describe.skipIf(!hasDatabase)("createDrizzleHandler", () => {
       expect(result.data.length).toBe(0);
       expect(result.filterRowCount).toBe(0);
       expect(result.nextCursor).toBe(null);
-      // Current behavior: with no first row, prevCursor is `Date.now()` rather
-      // than null — documented, not endorsed.
+      // No first row and no request cursor: `Date.now()` is the only anchor.
       expect(result.prevCursor).toBeGreaterThanOrEqual(before);
       expect(result.prevCursor).toBeLessThanOrEqual(after);
+    });
+
+    it("empty direction prev page → prevCursor is the request cursor", async () => {
+      // A live poll from the newest row that finds nothing. Answering
+      // `Date.now()` here would make the next poll skip any row stamped
+      // before now that becomes visible later (a late commit).
+      const newest = seedByDateDesc[0].date;
+
+      const result = await createHandler().execute({
+        size: 10,
+        direction: "prev",
+        cursor: newest,
+      });
+
+      expect(result.data).toEqual([]);
+      expect(result.prevCursor).toBe(newest.getTime());
     });
   });
 

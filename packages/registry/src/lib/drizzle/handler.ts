@@ -462,9 +462,18 @@ export function createDrizzleHandler(config: DrizzleHandlerConfig) {
       const firstRow = page[0];
 
       const nextCursor = lastRow ? getCursorValue(lastRow) : null;
+      // An empty page keeps the cursor it was asked from. A live poll
+      // (`direction=prev` from the newest loaded row) that finds nothing must
+      // poll from the same place next time: answering `Date.now()` would skip
+      // a row stamped before that instant but visible only after this query
+      // ran — a late-committing transaction, or an app that sets `date`
+      // before it inserts. `Date.now()` is the fallback only when the request
+      // carried no cursor at all.
       const prevCursor = firstRow
         ? getCursorValue(firstRow)
-        : new Date().getTime();
+        : cursor instanceof Date
+          ? cursor.getTime()
+          : (cursor ?? Date.now());
 
       const scope: DrizzleQueryScope = {
         db,
