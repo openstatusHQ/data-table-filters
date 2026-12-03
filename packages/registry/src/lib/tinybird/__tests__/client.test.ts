@@ -123,6 +123,18 @@ describe("tinybirdQuery", () => {
     );
   });
 
+  it("refuses a timeoutMs that is not a positive number", () => {
+    for (const timeoutMs of [0, -1, Number.NaN, Infinity]) {
+      expect(() =>
+        tinybirdQuery({
+          baseUrl: "http://localhost:7181",
+          token: "t",
+          timeoutMs,
+        }),
+      ).toThrow(TypeError);
+    }
+  });
+
   it("hands the server's error to onError and throws a safe message", async () => {
     const onError = vi.fn();
     const query = tinybirdQuery({

@@ -110,6 +110,11 @@ export function tinybirdQuery(config: TinybirdClientConfig): TinybirdQuery {
   const doFetch = config.fetch ?? fetch;
   const url = `${config.baseUrl.replace(/\/+$/, "")}/v0/sql`;
   const timeoutMs = config.timeoutMs ?? 30_000;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new TypeError(
+      "tinybirdQuery: `timeoutMs` must be a positive number of milliseconds",
+    );
+  }
 
   async function reportError(response: Response): Promise<void> {
     if (!config.onError) return;

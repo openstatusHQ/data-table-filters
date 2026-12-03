@@ -38,27 +38,7 @@ export function LiveButton({
   const { setFilters } = useFilterActions<LiveState>();
   const { table } = useDataTable();
   useHotKey(handleClick, "j");
-
-  React.useEffect(() => {
-    if (!live) return;
-    // A poll that is in flight when live mode turns off (or the effect
-    // re-runs) must not schedule another one once it resolves.
-    let active = true;
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-
-    async function fetchData() {
-      await fetchPreviousPage?.();
-      if (!active) return;
-      timeoutId = setTimeout(fetchData, REFRESH_INTERVAL);
-    }
-
-    fetchData();
-
-    return () => {
-      active = false;
-      clearTimeout(timeoutId);
-    };
-  }, [live, fetchPreviousPage]);
+  useLivePolling(live, fetchPreviousPage);
 
   // Filtering the timestamp column or sorting turns live mode off. Turning
   // live on clears both in the same update, so this does not fire on toggle.
@@ -97,4 +77,37 @@ export function LiveButton({
       Live
     </Button>
   );
+}
+
+/**
+ * While `live` is true, calls `fetchPreviousPage` now and then again
+ * `interval` ms after each call settles. A call still in flight when live
+ * mode turns off (or the component unmounts) schedules nothing more.
+ */
+export function useLivePolling(
+  live: boolean,
+  fetchPreviousPage: LiveButtonProps["fetchPreviousPage"],
+  interval = REFRESH_INTERVAL,
+) {
+  React.useEffect(() => {
+    if (!live) return;
+
+    // A poll that is in flight when live mode turns off (or the effect
+    // re-runs) must not schedule another one once it resolves.
+    let active = true;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+    async function fetchData() {
+      await fetchPreviousPage?.();
+      if (!active) return;
+      timeoutId = setTimeout(fetchData, interval);
+    }
+
+    fetchData();
+
+    return () => {
+      active = false;
+      clearTimeout(timeoutId);
+    };
+  }, [live, fetchPreviousPage, interval]);
 }

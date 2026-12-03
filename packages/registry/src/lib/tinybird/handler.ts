@@ -525,7 +525,10 @@ export async function timelineChart(
     const value = String(row.__dtf_value);
     // A group literally named "timestamp" would overwrite the bucket's time.
     if (value === "timestamp") continue;
-    bucket[value] = (bucket[value] ?? 0) + toNumber(row.__dtf_total);
+    // `Object.hasOwn`: a group named `constructor` must start at 0, not
+    // at the inherited `Object.prototype.constructor`.
+    const previous = Object.hasOwn(bucket, value) ? Number(bucket[value]) : 0;
+    bucket[value] = previous + toNumber(row.__dtf_total);
   }
   return [...buckets.values()];
 }

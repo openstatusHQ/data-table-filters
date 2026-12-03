@@ -105,7 +105,7 @@ const handler = createTinybirdHandler({
 - **`tiebreakColumn`** is a unique column ordered last. Without it, rows sharing a timestamp keep their page but can swap places between refetches. ClickHouse has no primary key to default to, so name one.
 - **Every filterable key must be mapped.** The handler throws at construction if one is missing, rather than silently not filtering.
 - **`select`** adds fields that are never filtered or sorted: a column name, or an expression built with `sqlConst`.
-- **`maxSize`** (default 500) caps the page size a request can ask for. `defaultSize` (default 40) applies when it asks for none.
+- **`maxSize`** (default 500) caps the page size a request can ask for. `defaultSize` (default 40) applies when it asks for none, or for a size that is not a positive integer.
 
 In `GET`, pass `meta: false` for pagination requests and live polls. The client keeps the meta from the first page, so this skips the counts and facets queries entirely:
 
@@ -188,7 +188,7 @@ Column and datasource names come from your configuration, never from a request, 
 
 The token is only ever sent to `baseUrl`. When Tinybird answers with an error, including a rejected token (401 or 403), the thrown `TinybirdError` says only the HTTP status, because Tinybird's own message can quote the query. That message goes to `onError` for your server logs. A query that gets no answer within `timeoutMs` (default 30,000) is aborted and throws a `TinybirdError` too.
 
-ClickHouse sends 64-bit integers as quoted strings. The client turns them back into numbers only when that is exact: a `UInt64` beyond `Number.MAX_SAFE_INTEGER` (an id, say) stays the string it arrived as, so check for both types or project the column with `toString(...)` to always get a string.
+ClickHouse sends 64-bit integers as quoted strings. The client turns them back into numbers only when that is exact: a `UInt64` beyond `Number.MAX_SAFE_INTEGER` (an id, say) stays the string it arrived as, so read such a column as a number or a string, or project it with `toString(...)` to always get a string.
 
 ### Semantics
 

@@ -114,18 +114,29 @@ function Table() {
   const facets = meta?.facets;
 
   // Live polls prepend pages after the meta was counted. Add their rows so
-  // the counts in the footer and sheet include them.
+  // the counts in the footer and sheet include them, but only when the meta
+  // page is the newest page there was: opened at a `cursor`, the rows above
+  // it were already counted.
   const prepended = React.useMemo(() => {
+    if (search.cursor) return 0;
     const pages = data?.pages ?? [];
     const metaIndex = metaPage ? pages.indexOf(metaPage) : -1;
     return pages
       .slice(0, Math.max(metaIndex, 0))
       .reduce((sum, page) => sum + (page.data?.length ?? 0), 0);
-  }, [data?.pages, metaPage]);
+  }, [data?.pages, metaPage, search.cursor]);
+
+  const defaultColumnFilters = Object.entries(search)
+    .filter(([key, value]) => !STATE_KEYS.has(key) && isActive(value))
+    .map(([id, value]) => ({ id, value }));
+
+  // Polls only return rows matching the filters, so they add to the
+  // unfiltered total only when no filter is active.
   const totalRows =
     meta?.totalRowCount === undefined
       ? undefined
-      : meta.totalRowCount + prepended;
+      : meta.totalRowCount +
+        (defaultColumnFilters.length === 0 ? prepended : 0);
   const filterRows =
     meta?.filterRowCount === undefined
       ? undefined
@@ -140,10 +151,6 @@ function Table() {
       ),
     [liveMode.timestamp],
   );
-
-  const defaultColumnFilters = Object.entries(search)
-    .filter(([key, value]) => !STATE_KEYS.has(key) && isActive(value))
-    .map(([id, value]) => ({ id, value }));
 
   const dynamicFilterFields = React.useMemo(
     () => applyFacets(filterFields, facets),

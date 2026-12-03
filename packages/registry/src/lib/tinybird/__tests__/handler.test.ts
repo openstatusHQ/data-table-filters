@@ -377,6 +377,16 @@ describe("timelineChart", () => {
     ]);
   });
 
+  it("counts a group named after an Object.prototype member from 0", async () => {
+    const { scope } = scopeFor([
+      { __dtf_bucket: 0, __dtf_value: "constructor", __dtf_total: 3 },
+      { __dtf_bucket: 0, __dtf_value: "toString", __dtf_total: 2 },
+    ]);
+    expect(await timelineChart(scope, { groupBy: "level" })).toEqual([
+      { timestamp: 0, constructor: 3, toString: 2 },
+    ]);
+  });
+
   it("returns nothing without a range and refuses unknown columns", async () => {
     const { scope } = scopeFor([]);
     expect(
