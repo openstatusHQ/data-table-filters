@@ -99,18 +99,21 @@ export function toEvent(row: ColumnSchema): Record<string, unknown> {
  * queryable, and a row the schema refused is reported, not dropped quietly.
  */
 export async function appendRows(rows: ColumnSchema[]): Promise<void> {
-  const token = await tinybirdToken();
+  const appendToken = await tinybirdToken();
   for (let start = 0; start < rows.length; start += 1000) {
     const batch = rows.slice(start, start + 1000);
     const response = await fetch(
       `${TINYBIRD_URL}/v0/events?name=${DATASOURCE}&wait=true`,
       {
         method: "POST",
-        headers: { authorization: `Bearer ${token}` },
+        headers: { authorization: `Bearer ${appendToken}` },
         body: batch.map((row) => JSON.stringify(toEvent(row))).join("\n"),
       },
     );
     if (response.status === 401 || response.status === 403) {
+      // Tinybird Local hands out a new admin token when it restarts: forget
+      // the cached one so `seed --follow` picks the new one up.
+      token = undefined;
       throw new TinybirdError(
         `Tinybird rejected the token (HTTP ${response.status}). The token needs append permission on ${DATASOURCE}.`,
         response.status,

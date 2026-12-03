@@ -188,7 +188,7 @@ Column and datasource names come from your configuration, never from a request, 
 
 The token is only ever sent to `baseUrl`. When Tinybird answers with an error, including a rejected token (401 or 403), the thrown `TinybirdError` says only the HTTP status, because Tinybird's own message can quote the query. That message goes to `onError` for your server logs. A query that gets no answer within `timeoutMs` (default 30,000) is aborted and throws a `TinybirdError` too.
 
-ClickHouse sends 64-bit integers as quoted strings. The client turns them back into numbers only when that is exact: a `UInt64` beyond `Number.MAX_SAFE_INTEGER` (an id, say) stays the string it arrived as, so read such a column as a number or a string, or project it with `toString(...)` to always get a string.
+ClickHouse sends 64-bit integers as quoted strings. The client turns a column back into numbers only when every value in the result is exact: if one `UInt64` is beyond `Number.MAX_SAFE_INTEGER` (an id, say), that column stays strings in every row of the result. Read such a column as a number or a string, or project it with `toString(...)` to always get a string.
 
 ### Semantics
 

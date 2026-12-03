@@ -40,6 +40,24 @@ describe("decodeJsonResult", () => {
     ]);
   });
 
+  it("keeps a whole column as strings when any value would round", () => {
+    const rows = decodeJsonResult({
+      meta: [
+        { name: "id", type: "UInt64" },
+        { name: "n", type: "UInt64" },
+      ],
+      data: [
+        { id: "7", n: "1" },
+        { id: "18446744073709551615", n: "2" },
+      ],
+    });
+    // One column never mixes numbers and strings across rows.
+    expect(rows).toEqual([
+      { id: "7", n: 1 },
+      { id: "18446744073709551615", n: 2 },
+    ]);
+  });
+
   it("leaves rows alone when nothing needs decoding", () => {
     const data = [{ s: "a" }];
     expect(

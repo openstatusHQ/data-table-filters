@@ -37,20 +37,21 @@ function isNumericType(type: string): boolean {
 }
 
 /**
- * A quoted number as a number, unless that would change it: an integer
- * beyond 2^53 (a `UInt64` id, say) stays the string it arrived as.
+ * Whether a quoted number survives as a JavaScript number: finite, and for
+ * an integer, no larger than 2^53 (a `UInt64` id may not be).
  */
-function decodeNumber(value: string): number | string {
+function isExactNumber(value: string): boolean {
   const n = Number(value);
-  if (!Number.isFinite(n)) return value;
-  if (/^-?\d+$/.test(value) && !Number.isSafeInteger(n)) return value;
-  return n;
+  if (!Number.isFinite(n)) return false;
+  return !/^-?\d+$/.test(value) || Number.isSafeInteger(n);
 }
 
 /**
  * Turn a `FORMAT JSON` result into rows: timestamps (sent as ISO strings in
  * UTC, see `date_time_output_format`) become `Date`s, and numbers a server
- * quoted become numbers again.
+ * quoted become numbers again. A column with any value that would not
+ * survive that (an integer beyond 2^53) stays strings in every row, so one
+ * column never mixes the two types.
  */
 export function decodeJsonResult(
   result: JsonResult,
@@ -63,6 +64,13 @@ export function decodeJsonResult(
     else if (isNumericType(type)) numbers.add(name);
   }
   if (dates.size === 0 && numbers.size === 0) return rows;
+  for (const key of numbers) {
+    const lossy = rows.some((row) => {
+      const value = row[key];
+      return typeof value === "string" && value !== "" && !isExactNumber(value);
+    });
+    if (lossy) numbers.delete(key);
+  }
   return rows.map((row) => {
     const out = { ...row };
     for (const key of dates) {
@@ -72,7 +80,7 @@ export function decodeJsonResult(
     for (const key of numbers) {
       const value = out[key];
       if (typeof value === "string" && value !== "") {
-        out[key] = decodeNumber(value);
+        out[key] = Number(value);
       }
     }
     return out;
