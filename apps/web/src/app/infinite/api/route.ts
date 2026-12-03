@@ -84,8 +84,12 @@ export async function GET(req: NextRequest): Promise<Response> {
 
   const nextCursor =
     data.length > 0 ? data[data.length - 1].date.getTime() : null;
+  // An empty page keeps the cursor it was asked from, so a live poll that
+  // finds nothing polls from the same place next time.
   const prevCursor =
-    data.length > 0 ? data[0].date.getTime() : new Date().getTime();
+    data.length > 0
+      ? data[0].date.getTime()
+      : (search.cursor?.getTime() ?? Date.now());
 
   return Response.json(
     SuperJSON.stringify({
