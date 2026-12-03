@@ -3,7 +3,7 @@ name: data-table-filters
 description: >
   Install and extend data-table-filters — a React data table system with faceted filters
   (checkbox, input, slider, timerange), sorting, infinite scroll, virtualization, and BYOS
-  state management. Delivered as 20 shadcn registry blocks installable via
+  state management. Delivered as 21 shadcn registry blocks installable via
   `npx shadcn@latest add`. Use when: (1) installing data-table-filters from the shadcn
   registry, (2) adding extension blocks (command palette, AI filters, cell renderers, sheet panel,
   store adapters, schema system, Drizzle helpers, query layer), (3) configuring store
@@ -48,6 +48,7 @@ Install any block via `npx shadcn@latest add @data-table-filters/<block>`. The C
 | **data-table-example-infinite**  | `@data-table-filters/data-table-example-infinite`  | Ready-to-run `/example` route: schema, mock API, infinite table with URL state                                             |
 | **data-table-live**              | `@data-table-filters/data-table-live`              | Live mode: a toolbar button that polls for new rows, and the marker row                                                    |
 | **data-table-example-tinybird**  | `@data-table-filters/data-table-example-tinybird`  | Ready-to-run `/example/logs` log viewer on Tinybird, with live mode and the timeline chart                                 |
+| **data-table-example-postgres**  | `@data-table-filters/data-table-example-postgres`  | Ready-to-run `/example/postgres` log viewer on Postgres (Drizzle), with live mode and the timeline chart                   |
 
 Blocks install by name from the shadcn registry directory; the JSON form `https://data-table.openstatus.dev/r/<block>.json` works too.
 

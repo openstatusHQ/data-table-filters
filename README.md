@@ -96,6 +96,7 @@ From `create-next-app` to a green `next build` this takes about 30 seconds on a 
 | `data-table-example-infinite`  | `@data-table-filters/data-table-example-infinite`  | Ready-to-run `/example` route: schema, mock API, infinite table with URL state                                             |
 | `data-table-live`              | `@data-table-filters/data-table-live`              | Live mode: a toolbar button that polls for new rows, and the marker row                                                    |
 | `data-table-example-tinybird`  | `@data-table-filters/data-table-example-tinybird`  | Ready-to-run `/example/logs` log viewer on Tinybird, with live mode and the timeline chart                                 |
+| `data-table-example-postgres`  | `@data-table-filters/data-table-example-postgres`  | Ready-to-run `/example/postgres` log viewer on Postgres (Drizzle), with live mode and the timeline chart                   |
 
 Blocks install by name from the shadcn registry directory; the JSON form `https://data-table.openstatus.dev/r/<block>.json` works too.
 

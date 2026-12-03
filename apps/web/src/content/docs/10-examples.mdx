@@ -5,7 +5,7 @@ author: "openstatus"
 publishedAt: "2026-03-12"
 faq:
   - question: "Which examples can I install?"
-    answer: "Two blocks install a running table: data-table-example-infinite puts a table over an in-memory mock API at /example, and data-table-example-tinybird puts a log viewer with live mode and the timeline chart on Tinybird at /example/logs. Both are plain files in your app that you change or delete."
+    answer: "Three blocks install a running table: data-table-example-infinite puts a table over an in-memory mock API at /example, data-table-example-tinybird puts a log viewer with live mode and the timeline chart on Tinybird at /example/logs, and data-table-example-postgres puts the same log viewer on Postgres through Drizzle at /example/postgres. Both are plain files in your app that you change or delete."
   - question: "How do I get a log viewer running on Tinybird?"
     answer: "Run `npx shadcn@latest add @data-table-filters/data-table-example-tinybird`, start Tinybird Local with `tb local start`, deploy the datasource with `tb deploy` from the `tinybird` folder, load rows with `npx tsx app/example/logs/seed.ts --follow`, and open /example/logs."
   - question: "What does a complete data table setup look like?"
@@ -16,10 +16,11 @@ faq:
 
 Each example is a block: one command installs a working route into your app, with every block it needs. The files are yours from then on. Change the columns, point the route at your data, or delete the folder when your own table is running.
 
-| Block                         | Route           | Data source         | Live mode | Chart |
-| ----------------------------- | --------------- | ------------------- | --------- | ----- |
-| `data-table-example-infinite` | `/example`      | In-memory mock API  | No        | Yes   |
-| `data-table-example-tinybird` | `/example/logs` | Tinybird datasource | Yes       | Yes   |
+| Block                         | Route               | Data source         | Live mode | Chart |
+| ----------------------------- | ------------------- | ------------------- | --------- | ----- |
+| `data-table-example-infinite` | `/example`          | In-memory mock API  | No        | Yes   |
+| `data-table-example-tinybird` | `/example/logs`     | Tinybird datasource | Yes       | Yes   |
+| `data-table-example-postgres` | `/example/postgres` | Postgres (Drizzle)  | Yes       | Yes   |
 
 ## In-memory
 
@@ -83,6 +84,44 @@ export TINYBIRD_TOKEN=p.ey...                 # a token that can read the dataso
 | `tinybird/datasources/logs.datasource`  | The datasource the route reads                              |
 
 To read your own datasource instead, change `DATASOURCE` in `app/example/logs/tinybird.ts` and `columnMapping` in `app/example/logs/api/route.ts`. If you keep the seed script, update `toEvent` to match. See [Tinybird](/docs/tinybird) for every option.
+
+## Log viewer on Postgres
+
+```bash
+npx shadcn@latest add @data-table-filters/data-table-example-postgres
+```
+
+This installs `/example/postgres`: the example table with live mode, the timeline chart, facets and the row sheet, on a route built with [`createDrizzleHandler`](/docs/drizzle-orm). It also installs the in-memory example at `/example`, whose schema and rows it shares.
+
+Point it at a Postgres database, then create the table and load rows:
+
+```bash
+export DATABASE_URL=postgres://user:password@localhost:5432/postgres
+```
+
+```bash
+npx tsx app/example/postgres/seed.ts --follow
+```
+
+The seed script creates the `example_logs` table if it does not exist, inserts 5,000 rows over the last week, then one new row a second until you stop it. That gives live mode something to follow. Put `DATABASE_URL` in `.env.local` too, start the dev server and open `/example/postgres`.
+
+### What gets installed
+
+| File                                    | Purpose                                                       |
+| --------------------------------------- | ------------------------------------------------------------- |
+| `lib/drizzle/*`                         | The handler: filters, facets, counts and the cursor in SQL    |
+| `components/data-table/data-table-live` | The Live button and the marker row                            |
+| `app/example/postgres/api/route.ts`     | The route: the handler and the timeline chart                 |
+| `app/example/postgres/handler.ts`       | `createLogsHandler` and the chart's `date_bin` query          |
+| `app/example/postgres/logs-table.ts`    | The `example_logs` table, its `CREATE TABLE`, `columnMapping` |
+| `app/example/postgres/db.ts`            | The connection, from `DATABASE_URL`                           |
+| `app/example/postgres/seed.ts`          | Creates the table and inserts rows                            |
+| `app/example/postgres/client.tsx`       | The table with live mode                                      |
+| `app/example/postgres/page.tsx`         | The page: parses the URL state and renders the client         |
+| `app/example/postgres/schema.ts`        | The URL state: the example's filters plus `live`              |
+| `app/example/postgres/query-options.ts` | The query options for `/example/postgres/api`                 |
+
+To read your own table instead, define it in `logs-table.ts` (or import your existing Drizzle table) and map every filterable schema key to a column in `columnMapping`. If you keep the seed script, update `toInsert` and `createLogsTable` to match. See [Drizzle ORM](/docs/drizzle-orm) for every option.
 
 ## Building one by hand
 
