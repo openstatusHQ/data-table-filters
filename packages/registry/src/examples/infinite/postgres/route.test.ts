@@ -42,11 +42,12 @@ const filters = defineFilters(tableSchema.definition);
 type Page = InfiniteQueryResponse<ColumnSchema[]>;
 
 let db: PgliteDb;
+let inserted = 0;
 
 beforeAll(async () => {
   db = createPgliteDb();
   state.db = db;
-  await seed(db, rows);
+  inserted = await seed(db, rows);
 }, 60_000);
 
 afterEach(() => {
@@ -88,7 +89,9 @@ describe("seed", () => {
   });
 
   it("inserts every row once, and a second run adds none", async () => {
-    await seed(db, rows.slice(0, 10));
+    expect(inserted).toBe(rows.length);
+    // The script seeds the generator's fixed ids, so a rerun is a no-op.
+    expect(await seed(db, createRows(NOW))).toBe(0);
     const result = await db.execute<{ count: number }>(
       sql`SELECT COUNT(*)::int AS count FROM example_logs`,
     );

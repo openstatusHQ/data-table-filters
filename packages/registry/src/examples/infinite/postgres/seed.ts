@@ -13,27 +13,41 @@ import type { ColumnSchema } from "../table-schema";
 import { getDb } from "./db";
 import { createLogsTable, logs, toInsert } from "./logs-table";
 
-/** The generator's ids are fixed, so a second run would repeat them. */
+/** A new id for each row `--follow` adds. */
 function freshId(): string {
   return crypto.randomUUID().replaceAll("-", "");
 }
 
-/** Create the table if needed and insert `rows`, 1,000 per statement. */
-export async function seed(db: DrizzleDB, rows: ColumnSchema[]) {
+/**
+ * Create the table if needed and insert `rows`, 1,000 per statement. Rows
+ * whose id is already there are skipped. Returns how many were inserted.
+ */
+export async function seed(
+  db: DrizzleDB,
+  rows: ColumnSchema[],
+): Promise<number> {
   for (const statement of createLogsTable) await db.execute(statement);
+  let inserted = 0;
   for (let start = 0; start < rows.length; start += 1000) {
-    await db
+    const added = await db
       .insert(logs)
       .values(rows.slice(start, start + 1000).map(toInsert))
-      .onConflictDoNothing();
+      .onConflictDoNothing()
+      .returning({ uuid: logs.uuid });
+    inserted += added.length;
   }
+  return inserted;
 }
 
 async function main() {
   const db = getDb();
-  const rows = createRows().map((row) => ({ ...row, uuid: freshId() }));
-  await seed(db, rows);
-  console.log(`Inserted ${rows.length} rows into example_logs.`);
+  // The generator's ids are fixed, so running this again (say, to restart
+  // --follow) skips the rows already there instead of adding 5,000 more.
+  const rows = createRows();
+  const inserted = await seed(db, rows);
+  console.log(
+    `Inserted ${inserted} rows into example_logs (${rows.length - inserted} already there).`,
+  );
 
   if (!process.argv.includes("--follow")) {
     await db.$client.end();

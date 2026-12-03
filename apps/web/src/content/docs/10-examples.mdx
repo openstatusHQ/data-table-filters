@@ -5,7 +5,7 @@ author: "openstatus"
 publishedAt: "2026-03-12"
 faq:
   - question: "Which examples can I install?"
-    answer: "Three blocks install a running table: data-table-example-infinite puts a table over an in-memory mock API at /example, data-table-example-tinybird puts a log viewer with live mode and the timeline chart on Tinybird at /example/logs, and data-table-example-postgres puts the same log viewer on Postgres through Drizzle at /example/postgres. Both are plain files in your app that you change or delete."
+    answer: "Three blocks install a running table: data-table-example-infinite puts a table over an in-memory mock API at /example, data-table-example-tinybird puts a log viewer with live mode and the timeline chart on Tinybird at /example/logs, and data-table-example-postgres puts the same log viewer on Postgres through Drizzle at /example/postgres. All three are plain files in your app that you change or delete."
   - question: "How do I get a log viewer running on Tinybird?"
     answer: "Run `npx shadcn@latest add @data-table-filters/data-table-example-tinybird`, start Tinybird Local with `tb local start`, deploy the datasource with `tb deploy` from the `tinybird` folder, load rows with `npx tsx app/example/logs/seed.ts --follow`, and open /example/logs."
   - question: "What does a complete data table setup look like?"
@@ -103,7 +103,7 @@ export DATABASE_URL=postgres://user:password@localhost:5432/postgres
 npx tsx app/example/postgres/seed.ts --follow
 ```
 
-The seed script creates the `example_logs` table if it does not exist, inserts 5,000 rows over the last week, then one new row a second until you stop it. That gives live mode something to follow. Put `DATABASE_URL` in `.env.local` too, start the dev server and open `/example/postgres`.
+The seed script creates the `example_logs` table if it does not exist, inserts 5,000 rows over the last week, then one new row a second until you stop it. Running it again skips the 5,000 rows already there. That gives live mode something to follow. Put `DATABASE_URL` in `.env.local` too, start the dev server and open `/example/postgres`.
 
 ### What gets installed
 

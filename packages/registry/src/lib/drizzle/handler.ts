@@ -124,7 +124,13 @@ export type DrizzleHandlerConfig = {
    * Set explicitly for a table with a composite primary key, or none.
    */
   tiebreakColumn?: string;
+  /** The page size when a request asks for none, or for one that is not a positive integer. Defaults to 40. */
   defaultSize?: number;
+  /**
+   * The largest page a request can ask for; `size` comes from the URL and
+   * goes into `LIMIT`. Defaults to 500.
+   */
+  maxSize?: number;
   /**
    * Extra projected fields merged into each row — columns that are never
    * filtered or sorted, joins, computed SQL.
@@ -210,6 +216,7 @@ export function createDrizzleHandler(config: DrizzleHandlerConfig) {
     cursorColumn,
     tiebreakColumn,
     defaultSize = 40,
+    maxSize = 500,
     select: extraSelect,
   } = config;
   const { sliderKeys, facetKeys, dateKeys } = deriveKeys(filters);
@@ -279,7 +286,14 @@ export function createDrizzleHandler(config: DrizzleHandlerConfig) {
     async execute(
       search: Record<string, unknown>,
     ): Promise<DrizzleHandlerResult> {
-      const size = typeof search.size === "number" ? search.size : defaultSize;
+      // `size` comes from the URL: 0, a negative or a fraction would reach
+      // `LIMIT size + 1` and break the page or the query.
+      const size =
+        typeof search.size === "number" &&
+        Number.isInteger(search.size) &&
+        search.size > 0
+          ? Math.min(search.size, maxSize)
+          : defaultSize;
       const sort = (search.sort as SortDescriptor) ?? null;
       const cursor = (search.cursor as Date | number | null) ?? null;
       const direction = (search.direction as "prev" | "next") ?? "next";

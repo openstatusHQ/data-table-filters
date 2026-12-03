@@ -209,7 +209,8 @@ const handler = createDrizzleHandler({
   filters: defineFilters(tableSchema.definition), // declared filter semantics
   columnMapping,
   cursorColumn: "date",
-  defaultSize: 40,
+  defaultSize: 40, // when the URL asks for no size, or one that is not a positive integer
+  maxSize: 500, // the largest page a request can ask for (the default)
 });
 
 export async function GET(req: NextRequest): Promise<Response> {

@@ -11,6 +11,9 @@ export function buildOrderBy(
 ): SQL | undefined {
   if (!sort) return undefined;
 
+  // Own keys only: `sort.id` comes from the URL, and `constructor` must not
+  // resolve to `Object.prototype.constructor`.
+  if (!Object.hasOwn(mapping, sort.id)) return undefined;
   const column = mapping[sort.id];
   if (!column) return undefined;
 
