@@ -126,7 +126,7 @@ const liveMode = useLiveMode(flatData);
 />;
 ```
 
-While live mode is on, the button polls every five seconds. Each poll asks for the oldest page of rows newer than the newest one loaded, so a burst arrives over a few polls without a gap. With the Tinybird handler, a poll that finds nothing keeps its cursor instead of moving it to the clock: Tinybird makes an appended row queryable a moment after its timestamp, and moving on would skip it. (The Drizzle handler still moves an empty poll's cursor to the current time.) Filtering the time column or sorting turns live mode off. Press `⌘J` (`Ctrl+J`) to toggle it.
+While live mode is on, the button polls every five seconds. Each poll asks for the oldest page of rows newer than the newest one loaded, so a burst arrives over a few polls without a gap. A poll that finds nothing keeps its cursor instead of moving it to the clock, in both handlers: Tinybird makes an appended row queryable a moment after its timestamp, and moving on would skip it. Filtering the time column or sorting turns live mode off. Press `⌘J` (`Ctrl+J`) to toggle it.
 
 ### How values reach Tinybird
 
