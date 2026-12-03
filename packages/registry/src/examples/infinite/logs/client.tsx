@@ -1,0 +1,186 @@
+"use client";
+
+import {
+  TimelineChart,
+  type TimelineChartSeries,
+} from "@dtf/registry/components/data-table/data-table-chart/timeline-chart";
+import { DataTableFilterCommand } from "@dtf/registry/components/data-table/data-table-filter-command";
+import { DataTableInfinite } from "@dtf/registry/components/data-table/data-table-infinite";
+import { LiveButton } from "@dtf/registry/components/data-table/data-table-live/live-button";
+import { LiveRow } from "@dtf/registry/components/data-table/data-table-live/live-row";
+import { DataTableRefreshButton } from "@dtf/registry/components/data-table/data-table-refresh-button";
+import { useLiveMode } from "@dtf/registry/hooks/use-live-mode";
+import {
+  applyFacets,
+  getFacetedMinMaxValues,
+  getFacetedUniqueValues,
+  getMetaPage,
+  refreshDataTableQuery,
+} from "@dtf/registry/lib/data-table";
+import { isActive } from "@dtf/registry/lib/filters";
+import { useNuqsAdapter } from "@dtf/registry/lib/store/adapters/nuqs";
+import { useFilterState } from "@dtf/registry/lib/store/hooks/useFilterState";
+import { DataTableStoreProvider } from "@dtf/registry/lib/store/provider/DataTableStoreProvider";
+import {
+  generateColumns,
+  generateFilterFields,
+  generateSheetFields,
+  getDefaultColumnVisibility,
+} from "@dtf/registry/lib/table-schema";
+import { cn } from "@dtf/registry/lib/utils";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import * as React from "react";
+import { SheetSlot } from "../client";
+import { Footer } from "../footer";
+import {
+  getLevelRowClassName,
+  tableSchema,
+  type ColumnSchema,
+} from "../table-schema";
+import { timingPhasesColumn } from "../timing-phases";
+import { dataOptions } from "./query-options";
+import { filterSchema, type FilterState, type SearchParams } from "./schema";
+
+const columns = [
+  ...generateColumns<ColumnSchema>(tableSchema.definition),
+  timingPhasesColumn<ColumnSchema>(),
+];
+const filterFields = generateFilterFields<ColumnSchema>(tableSchema.definition);
+const sheetFields = generateSheetFields<ColumnSchema>(tableSchema.definition);
+const defaultColumnVisibility = getDefaultColumnVisibility(
+  tableSchema.definition,
+);
+
+const CHART_SERIES: TimelineChartSeries[] = [
+  { key: "error", label: "Error" },
+  { key: "warning", label: "Warning" },
+  { key: "info", label: "Info" },
+];
+
+/** URL state that is not a column filter. */
+const STATE_KEYS = new Set([
+  "sort",
+  "uuid",
+  "size",
+  "direction",
+  "cursor",
+  "live",
+]);
+
+export function Client({ initialState }: { initialState: SearchParams }) {
+  const adapter = useNuqsAdapter(filterSchema.definition, {
+    id: "logs",
+    initialState,
+  });
+
+  return (
+    <DataTableStoreProvider adapter={adapter}>
+      <Table />
+    </DataTableStoreProvider>
+  );
+}
+
+function Table() {
+  const search = useFilterState<FilterState>();
+  const queryClient = useQueryClient();
+  const {
+    data,
+    isFetching,
+    isLoading,
+    fetchNextPage,
+    hasNextPage,
+    fetchPreviousPage,
+  } = useInfiniteQuery(dataOptions(search));
+
+  // Not the bare `refetch`: after live mode the first cached page param is a
+  // "prev" cursor, and restarting from it would wipe the list.
+  const refresh = React.useCallback(
+    () => refreshDataTableQuery(queryClient, dataOptions(search)),
+    [queryClient, search],
+  );
+
+  const flatData = React.useMemo(
+    () => data?.pages?.flatMap((page) => page.data ?? []) ?? [],
+    [data?.pages],
+  );
+
+  // While live mode is on, the button polls `fetchPreviousPage` for rows
+  // newer than the first one, and rows from before the switch are dimmed
+  // behind a marker row.
+  const liveMode = useLiveMode(flatData);
+
+  const meta = getMetaPage(data)?.meta;
+  const facets = meta?.facets;
+
+  const defaultColumnFilters = Object.entries(search)
+    .filter(([key, value]) => !STATE_KEYS.has(key) && isActive(value))
+    .map(([id, value]) => ({ id, value }));
+
+  const dynamicFilterFields = React.useMemo(
+    () => applyFacets(filterFields, facets),
+    [facets],
+  );
+
+  return (
+    <DataTableInfinite
+      columns={columns}
+      data={flatData}
+      totalRows={meta?.totalRowCount}
+      filterRows={meta?.filterRowCount}
+      totalRowsFetched={flatData.length}
+      defaultColumnFilters={defaultColumnFilters}
+      defaultColumnSorting={search.sort ? [search.sort] : undefined}
+      defaultRowSelection={search.uuid ? { [search.uuid]: true } : undefined}
+      defaultColumnVisibility={defaultColumnVisibility}
+      filterFields={dynamicFilterFields}
+      isFetching={isFetching}
+      isLoading={isLoading}
+      fetchNextPage={fetchNextPage}
+      hasNextPage={hasNextPage}
+      fetchPreviousPage={fetchPreviousPage}
+      getRowId={(row) => row.uuid}
+      getRowClassName={(row) =>
+        cn(
+          getLevelRowClassName(row.original.level),
+          row.original.date.getTime() <= (liveMode.timestamp ?? -1) &&
+            "opacity-50",
+        )
+      }
+      renderLiveRow={(props) => {
+        if (!liveMode.timestamp) return null;
+        if (props?.row.original.uuid !== liveMode.row?.uuid) return null;
+        return <LiveRow />;
+      }}
+      getFacetedUniqueValues={getFacetedUniqueValues(facets)}
+      getFacetedMinMaxValues={getFacetedMinMaxValues(facets)}
+      chartSlot={
+        <TimelineChart
+          data={meta?.chartData ?? []}
+          columnId="date"
+          series={CHART_SERIES}
+          className="-mb-2"
+        />
+      }
+      toolbarActions={[
+        <DataTableRefreshButton key="refresh" onClick={refresh} />,
+        <LiveButton key="live" fetchPreviousPage={fetchPreviousPage} />,
+      ]}
+      footerSlot={<Footer />}
+      commandSlot={
+        <DataTableFilterCommand
+          schema={filterSchema.definition}
+          tableId="logs"
+        />
+      }
+      sheetSlot={
+        <SheetSlot
+          sheetFields={sheetFields}
+          totalRows={meta?.totalRowCount ?? 0}
+          filterRows={meta?.filterRowCount ?? 0}
+          totalRowsFetched={flatData.length}
+        />
+      }
+      tableId="logs"
+    />
+  );
+}

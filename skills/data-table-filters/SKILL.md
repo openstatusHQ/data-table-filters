@@ -3,7 +3,7 @@ name: data-table-filters
 description: >
   Install and extend data-table-filters — a React data table system with faceted filters
   (checkbox, input, slider, timerange), sorting, infinite scroll, virtualization, and BYOS
-  state management. Delivered as 17 shadcn registry blocks installable via
+  state management. Delivered as 20 shadcn registry blocks installable via
   `npx shadcn@latest add`. Use when: (1) installing data-table-filters from the shadcn
   registry, (2) adding extension blocks (command palette, AI filters, cell renderers, sheet panel,
   store adapters, schema system, Drizzle helpers, query layer), (3) configuring store
@@ -36,6 +36,7 @@ Install any block via `npx shadcn@latest add @data-table-filters/<block>`. The C
 | **data-table-zustand**           | `@data-table-filters/data-table-zustand`           | zustand state adapter                                                                                                      |
 | **data-table-schema**            | `@data-table-filters/data-table-schema`            | Declarative schema system with `col.*` factories                                                                           |
 | **data-table-drizzle**           | `@data-table-filters/data-table-drizzle`           | Drizzle ORM server-side helpers (auto-installs schema)                                                                     |
+| **data-table-tinybird**          | `@data-table-filters/data-table-tinybird`          | Tinybird (ClickHouse) server-side handler: filters, facets, cursor, chart buckets                                          |
 | **data-table-query**             | `@data-table-filters/data-table-query`             | React Query infinite query integration                                                                                     |
 | **data-table-filter-command-ai** | `@data-table-filters/data-table-filter-command-ai` | AI-powered natural language → filter inference (provider-agnostic)                                                         |
 | **data-table-mcp**               | `@data-table-filters/data-table-mcp`               | MCP server endpoint for AI agents (stateless, serverless-compatible)                                                       |
@@ -45,6 +46,8 @@ Install any block via `npx shadcn@latest add @data-table-filters/<block>`. The C
 | **data-table-proxy**             | `@data-table-filters/data-table-proxy`             | Same-origin route handler that adds an upstream API key server-side, for a key-protected endpoint                          |
 | **data-table-chart**             | `@data-table-filters/data-table-chart`             | Timeline chart over the table: stacked buckets per level, drag to zoom the time filter                                     |
 | **data-table-example-infinite**  | `@data-table-filters/data-table-example-infinite`  | Ready-to-run `/example` route: schema, mock API, infinite table with URL state                                             |
+| **data-table-live**              | `@data-table-filters/data-table-live`              | Live mode: a toolbar button that polls for new rows, and the marker row                                                    |
+| **data-table-example-tinybird**  | `@data-table-filters/data-table-example-tinybird`  | Ready-to-run `/example/logs` log viewer on Tinybird, with live mode and the timeline chart                                 |
 
 Blocks install by name from the shadcn registry directory; the JSON form `https://data-table.openstatus.dev/r/<block>.json` works too.
 

@@ -1,0 +1,33 @@
+/**
+ * Fill the `logs` datasource with the example's rows:
+ *
+ *   npx tsx app/example/logs/seed.ts            5,000 rows over the last 7 days
+ *   npx tsx app/example/logs/seed.ts --follow   then a new row every second,
+ *                                               for live mode to pick up
+ *
+ * Reads TINYBIRD_URL and TINYBIRD_TOKEN like the route does; with neither set
+ * it writes to Tinybird Local.
+ */
+import { createRows } from "../data";
+import { appendRows, TINYBIRD_URL } from "./tinybird";
+
+async function main() {
+  const rows = createRows();
+  await appendRows(rows);
+  console.log(`Appended ${rows.length} rows to ${TINYBIRD_URL}.`);
+
+  if (!process.argv.includes("--follow")) return;
+  console.log("Appending a row every second. Ctrl+C to stop.");
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const template = rows[Math.floor(Math.random() * rows.length)]!;
+    await appendRows([
+      { ...template, uuid: crypto.randomUUID(), date: new Date() },
+    ]);
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});

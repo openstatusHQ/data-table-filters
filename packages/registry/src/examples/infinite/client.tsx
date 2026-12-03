@@ -160,7 +160,7 @@ function Table() {
   );
 }
 
-function SheetSlot({
+export function SheetSlot({
   sheetFields: fields,
   totalRows,
   filterRows,

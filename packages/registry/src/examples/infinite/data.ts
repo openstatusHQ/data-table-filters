@@ -1,4 +1,5 @@
-import { LEVELS, METHODS, REGIONS, type ColumnSchema } from "./table-schema";
+import { LEVELS, METHODS, REGIONS } from "./constants";
+import type { ColumnSchema } from "./table-schema";
 import { TIMING_PHASES, type Timing } from "./timing";
 
 const ROWS = 5000;

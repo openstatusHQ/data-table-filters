@@ -255,9 +255,16 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
     facetKeys,
     dateKeys,
 
+    /**
+     * One page of rows plus, unless `meta` is `false`, the facets, counts and
+     * range for the whole filtered set. With `meta: false` the facets are
+     * empty, both counts are 0 and the range is only an explicit date filter.
+     */
     async execute(
       search: Record<string, unknown>,
+      options: { meta?: boolean } = {},
     ): Promise<TinybirdHandlerResult> {
+      const withMeta = options.meta !== false;
       const size =
         typeof search.size === "number" &&
         Number.isInteger(search.size) &&
@@ -298,36 +305,22 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
       }
 
       // Counts and the discovered range in one scan: `countIf` / `minIf`
-      // read the datasource once instead of three times.
-      const filtered = allWhere?.sql ?? "1";
-      const countsQuery = query(
-        sqlConst(
-          `SELECT count() AS total, countIf(${filtered}) AS filtered, minIf(${cursorId}, ${filtered}) AS lo, maxIf(${cursorId}, ${filtered}) AS hi FROM ${from.sql}`,
-        ),
-      );
-
+      // read the datasource once instead of three times. Skipped with
+      // `meta: false`, which pagination and live polls ask for: the client
+      // keeps the meta from the first page.
       const otherKeys = facetKeys.filter((k) => !sliderKeys.includes(k));
-      const [countsRows, sliderFacets, otherFacets] = await Promise.all([
-        countsQuery,
-        Promise.all(sliderKeys.map((k) => sliderFacet(k, pass2Where))),
-        Promise.all(otherKeys.map((k) => groupFacet(k, allWhere))),
-      ]);
-
-      const counts = countsRows[0] ?? {};
-      const totalRowCount = toNumber(counts.total);
-      const filterRowCount = toNumber(counts.filtered);
-
-      // `minIf` over no rows is the epoch, not NULL: only trust it when the
-      // filtered set is non-empty.
-      let discovered: { from: Date; to: Date } | null = null;
-      const lo = toDate(counts.lo);
-      const hi = toDate(counts.hi);
-      if (filterRowCount > 0 && lo && hi) discovered = { from: lo, to: hi };
-      const range = explicitRange ?? discovered;
-
-      const facets: Record<string, FacetMetadataSchema> = {};
-      sliderKeys.forEach((k, i) => (facets[k] = sliderFacets[i]!));
-      otherKeys.forEach((k, i) => (facets[k] = otherFacets[i]!));
+      const filtered = allWhere?.sql ?? "1";
+      const metaQuery = withMeta
+        ? Promise.all([
+            query(
+              sqlConst(
+                `SELECT count() AS total, countIf(${filtered}) AS filtered, minIf(${cursorId}, ${filtered}) AS lo, maxIf(${cursorId}, ${filtered}) AS hi FROM ${from.sql}`,
+              ),
+            ),
+            Promise.all(sliderKeys.map((k) => sliderFacet(k, pass2Where))),
+            Promise.all(otherKeys.map((k) => groupFacet(k, allWhere))),
+          ])
+        : null;
 
       // --- Sort + cursor pagination ---
       const at =
@@ -355,13 +348,35 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
 
       // One extra row reveals whether the page boundary splits a group of
       // rows sharing the same cursor value.
-      const rows = (
-        await query(
+      const [rawRows, metaRows] = await Promise.all([
+        query(
           sqlConst(
             `SELECT ${projection} FROM ${from.sql}${dataWhere.sql}${orderBy} LIMIT ${size + 1}`,
           ),
-        )
-      ).map(toRow);
+        ),
+        metaQuery,
+      ]);
+      const rows = rawRows.map(toRow);
+
+      const facets: Record<string, FacetMetadataSchema> = {};
+      let totalRowCount = 0;
+      let filterRowCount = 0;
+      let range = explicitRange;
+      if (metaRows) {
+        const [countsRows, sliderFacets, otherFacets] = metaRows;
+        const counts = countsRows[0] ?? {};
+        totalRowCount = toNumber(counts.total);
+        filterRowCount = toNumber(counts.filtered);
+        // `minIf` over no rows is the epoch, not NULL: only trust it when the
+        // filtered set is non-empty.
+        const lo = toDate(counts.lo);
+        const hi = toDate(counts.hi);
+        if (!range && filterRowCount > 0 && lo && hi) {
+          range = { from: lo, to: hi };
+        }
+        sliderKeys.forEach((k, i) => (facets[k] = sliderFacets[i]!));
+        otherKeys.forEach((k, i) => (facets[k] = otherFacets[i]!));
+      }
 
       let page = rows;
       const overflow = rows.length > size ? rows[size] : undefined;

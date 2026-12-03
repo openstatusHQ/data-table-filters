@@ -211,6 +211,31 @@ describe("createTinybirdHandler queries", () => {
   });
 });
 
+describe("createTinybirdHandler with meta: false", () => {
+  it("runs only the page query and keeps an explicit range", async () => {
+    const { query, seen } = fakeQuery();
+    const handler = createTinybirdHandler({
+      query,
+      datasource: "logs",
+      filters,
+      columnMapping: mapping,
+      cursorColumn: "date",
+    });
+    const from = new Date(1_000);
+    const to = new Date(2_000);
+    const result = await handler.execute(
+      { level: ["error"], date: [from, to] },
+      { meta: false },
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain("AS __dtf_0");
+    expect(result.facets).toEqual({});
+    expect(result.totalRowCount).toBe(0);
+    expect(result.filterRowCount).toBe(0);
+    expect(result.scope.range).toEqual({ from, to });
+  });
+});
+
 describe("timelineChart", () => {
   const scopeFor = (rows: Record<string, unknown>[]) => {
     const seen: string[] = [];

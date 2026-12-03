@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { createRows } from "@dtf/registry/examples/infinite/data";
+import { toEvent } from "@dtf/registry/examples/infinite/logs/tinybird";
 import { defineFilters } from "@dtf/registry/lib/filters";
 import {
   conformanceRows,
@@ -6,6 +9,7 @@ import {
   type ConformanceCase,
 } from "@dtf/registry/lib/filters/testing/conformance";
 import { col } from "@dtf/registry/lib/table-schema/col";
+import SuperJSON from "superjson";
 import { beforeAll, describe, expect, it } from "vitest";
 import { tinybirdQuery, type TinybirdQuery } from "../client";
 import { buildWhere, type TinybirdColumnMapping } from "../filters";
@@ -99,11 +103,27 @@ const logsSchema = {
 
 let query: TinybirdQuery;
 
+/** The example's rows, ending a minute ago so live polls have room. */
+const exampleNow = Date.now() - 60_000;
+const exampleRows = createRows(exampleNow);
+
 beforeAll(async () => {
   if (!hasTinybird) return;
   const token = await localToken();
   query = tinybirdQuery({ baseUrl: tinybirdUrl!, token });
-  await deploy(token, { dtf_conformance: CONFORMANCE, dtf_logs: LOGS });
+  await deploy(token, {
+    dtf_conformance: CONFORMANCE,
+    dtf_logs: LOGS,
+    // The example's own datasource, as `tb deploy` would read it.
+    logs: readFileSync(
+      new URL(
+        "../../../examples/infinite/logs/logs.datasource",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  });
+  await replaceRows(token, "logs", exampleRows.map(toEvent));
   await replaceRows(
     token,
     "dtf_logs",
@@ -351,5 +371,71 @@ describe.skipIf(!hasTinybird)("createTinybirdHandler on Tinybird", () => {
       }
     }
     expect(sum).toBe(result.filterRowCount);
+  });
+});
+
+describe.skipIf(!hasTinybird)("the log viewer example route", () => {
+  type Body = {
+    data: { uuid: string; date: Date }[];
+    meta: {
+      totalRowCount: number;
+      filterRowCount: number;
+      chartData: { timestamp: number }[];
+      facets: Record<string, { rows: { value: unknown; total: number }[] }>;
+    };
+    nextCursor: number | null;
+    prevCursor: number | null;
+  };
+  async function get(params: string): Promise<Body> {
+    const { GET } = await import(
+      "@dtf/registry/examples/infinite/logs/api/route"
+    );
+    const response = await GET(
+      new Request(`http://localhost/example/logs/api?${params}`),
+    );
+    expect(response.status).toBe(200);
+    return SuperJSON.parse<Body>((await response.json()) as string);
+  }
+
+  it("serves the first page with meta, facets and chart", async () => {
+    const body = await get("size=10");
+    expect(body.data.map((row) => row.uuid)).toEqual(
+      exampleRows.slice(0, 10).map((row) => row.uuid),
+    );
+    expect(body.data[0]!.date).toEqual(exampleRows[0]!.date);
+    expect(body.meta.totalRowCount).toBe(exampleRows.length);
+    expect(body.meta.filterRowCount).toBe(exampleRows.length);
+    expect(body.meta.chartData.length).toBeGreaterThan(0);
+    const levels = body.meta.facets.level!.rows;
+    expect(levels.reduce((sum, r) => sum + r.total, 0)).toBe(
+      exampleRows.length,
+    );
+  });
+
+  it("filters, and skips meta on pagination", async () => {
+    const errors = exampleRows.filter((row) => row.level === "error");
+    const first = await get("level=error&size=5");
+    expect(first.meta.filterRowCount).toBe(errors.length);
+    const next = await get(
+      `level=error&size=5&cursor=${first.nextCursor}&_meta=false`,
+    );
+    expect(next.data.map((row) => row.uuid)).toEqual(
+      errors.slice(5, 10).map((row) => row.uuid),
+    );
+    expect(next.meta.facets).toEqual({});
+    expect(next.meta.chartData).toEqual([]);
+  });
+
+  it("answers a live poll with nothing newer, then nothing missing", async () => {
+    const poll = await get(
+      `direction=prev&cursor=${exampleRows[0]!.date.getTime()}&_meta=false`,
+    );
+    expect(poll.data).toEqual([]);
+    const behind = await get(
+      `direction=prev&size=3&cursor=${exampleRows[5]!.date.getTime()}&_meta=false`,
+    );
+    expect(behind.data.map((row) => row.uuid)).toEqual(
+      exampleRows.slice(2, 5).map((row) => row.uuid),
+    );
   });
 });

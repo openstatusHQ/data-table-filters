@@ -84,6 +84,7 @@ From `create-next-app` to a green `next build` this takes about 30 seconds on a 
 | `data-table-zustand`           | `@data-table-filters/data-table-zustand`           | zustand state adapter                                                                                                      |
 | `data-table-schema`            | `@data-table-filters/data-table-schema`            | Declarative schema system with `col.*` factories                                                                           |
 | `data-table-drizzle`           | `@data-table-filters/data-table-drizzle`           | Drizzle ORM server-side helpers                                                                                            |
+| `data-table-tinybird`          | `@data-table-filters/data-table-tinybird`          | Tinybird (ClickHouse) server-side handler: filters, facets, cursor, chart buckets                                          |
 | `data-table-query`             | `@data-table-filters/data-table-query`             | React Query infinite query integration                                                                                     |
 | `data-table-filter-command-ai` | `@data-table-filters/data-table-filter-command-ai` | AI-powered natural language → filter inference                                                                             |
 | `data-table-mcp`               | `@data-table-filters/data-table-mcp`               | MCP server endpoint for AI agents                                                                                          |
@@ -93,6 +94,8 @@ From `create-next-app` to a green `next build` this takes about 30 seconds on a 
 | `data-table-proxy`             | `@data-table-filters/data-table-proxy`             | Same-origin route that adds an upstream API key server-side, so it never reaches the browser                               |
 | `data-table-chart`             | `@data-table-filters/data-table-chart`             | Timeline chart over the table: stacked buckets per level, drag to zoom the time filter                                     |
 | `data-table-example-infinite`  | `@data-table-filters/data-table-example-infinite`  | Ready-to-run `/example` route: schema, mock API, infinite table with URL state                                             |
+| `data-table-live`              | `@data-table-filters/data-table-live`              | Live mode: a toolbar button that polls for new rows, and the marker row                                                    |
+| `data-table-example-tinybird`  | `@data-table-filters/data-table-example-tinybird`  | Ready-to-run `/example/logs` log viewer on Tinybird, with live mode and the timeline chart                                 |
 
 Blocks install by name from the shadcn registry directory; the JSON form `https://data-table.openstatus.dev/r/<block>.json` works too.
 
