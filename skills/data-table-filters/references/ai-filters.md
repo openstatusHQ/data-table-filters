@@ -155,4 +155,4 @@ The dedicated docs page lives at `src/content/docs/09-ai-filters.mdx` (route: `/
 - `02-table-schema.mdx` — `description` and `commandDisabled` + AI behavior
 - `04-ui-components.mdx` — command palette section
 - `07-drizzle-orm.mdx` — file checklist and API route step
-- `10-full-example.mdx` — render step with `commandSlot`
+- `10-examples.mdx` — "Building one by hand", render step with `commandSlot`

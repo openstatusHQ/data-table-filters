@@ -68,6 +68,11 @@ const nextConfig = {
         destination: "/docs/introduction",
         permanent: true,
       },
+      {
+        source: "/docs/full-example",
+        destination: "/docs/examples",
+        permanent: true,
+      },
     ];
   },
 };

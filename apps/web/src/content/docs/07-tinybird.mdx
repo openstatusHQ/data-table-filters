@@ -1,11 +1,11 @@
 ---
 title: "Tinybird"
-description: "A log viewer on Tinybird: server-side filters, facets, cursor pagination, the timeline chart and live mode over a ClickHouse datasource"
+description: "createTinybirdHandler: server-side filters, facets, cursor pagination, the timeline chart and live mode over a ClickHouse datasource"
 author: "openstatus"
 publishedAt: "2026-12-03"
 faq:
-  - question: "How do I get a log viewer running on Tinybird?"
-    answer: "Run `npx shadcn@latest add @data-table-filters/data-table-example-tinybird`, start Tinybird Local with `tb local start`, deploy the datasource with `tb deploy` from the `tinybird` folder, load rows with `npx tsx app/example/logs/seed.ts --follow`, and open /example/logs."
+  - question: "How do I point createTinybirdHandler at my own datasource?"
+    answer: "Pass a query function from tinybirdQuery (baseUrl and token), the datasource name, the filters, a columnMapping from every filterable schema key to a ClickHouse column, a cursorColumn (a DateTime64 column) and a unique tiebreakColumn. The mapping is also the projection, so rows come back keyed by schema key."
   - question: "Does the Tinybird handler behave like the Drizzle handler?"
     answer: "Yes. createTinybirdHandler returns the same result shape (data, facets, totalRowCount, filterRowCount, nextCursor, prevCursor, scope) with the same three-pass filtering and cursor rules, and the shared filter conformance corpus runs against Tinybird Local in CI."
   - question: "Are filter values sent as Tinybird template parameters?"
@@ -18,54 +18,7 @@ The `data-table-tinybird` block serves the table from a [Tinybird](https://www.t
 
 It has no npm dependencies: it calls Tinybird's Query API (`POST /v0/sql`) with `fetch`.
 
-### A log viewer in one command
-
-```bash
-npx shadcn@latest add @data-table-filters/data-table-example-tinybird
-```
-
-This installs `/example/logs`: the example table with live mode, the timeline chart, facets and the row sheet, on a route built with the Tinybird handler. It also installs the [infinite example](/docs/quick-start) at `/example`, whose schema and rows it shares.
-
-Then, with the [Tinybird CLI](https://www.tinybird.co/docs) installed:
-
-```bash
-tb local start
-```
-
-```bash
-cd tinybird && tb deploy && cd ..
-```
-
-```bash
-npx tsx app/example/logs/seed.ts --follow
-```
-
-The seed script appends 5,000 rows over the last week, then one new row a second until you stop it. That gives live mode something to follow. Start the dev server and open `/example/logs`.
-
-Neither `TINYBIRD_URL` nor `TINYBIRD_TOKEN` is needed locally: the example defaults to Tinybird Local at `http://localhost:7181` and reads its admin token from there. For Tinybird Cloud, set both:
-
-```bash
-TINYBIRD_URL=https://api.tinybird.co   # or your region's API host
-TINYBIRD_TOKEN=p.ey...                 # a token that can read the datasource
-```
-
-`tb deploy` deploys the `tinybird` folder as your local workspace's project. If you already have a Tinybird project, copy `tinybird/datasources/logs.datasource` into it instead.
-
-### What gets installed
-
-| File                                    | Purpose                                                     |
-| --------------------------------------- | ----------------------------------------------------------- |
-| `lib/tinybird/*`                        | The handler, the query client, the SQL literals             |
-| `components/data-table/data-table-live` | The Live button and the marker row                          |
-| `hooks/use-live-mode.ts`                | Tracks when live mode was switched on                       |
-| `app/example/logs/api/route.ts`         | The route: `createTinybirdHandler` and `timelineChart`      |
-| `app/example/logs/tinybird.ts`          | URL, token, the query function, and the row → event mapping |
-| `app/example/logs/seed.ts`              | Appends rows through the Events API                         |
-| `app/example/logs/client.tsx`           | The table with live mode                                    |
-| `app/example/logs/page.tsx`             | The page: parses the URL state and renders the client       |
-| `app/example/logs/schema.ts`            | The URL state: the example's filters plus `live`            |
-| `app/example/logs/query-options.ts`     | The query options for `/example/logs/api`                   |
-| `tinybird/datasources/logs.datasource`  | The datasource the route reads                              |
+To see it running first, the [log viewer example](/docs/examples#log-viewer-on-tinybird) installs a route on this handler, a datasource for `tb deploy` and a seed script in one command.
 
 ### Pointing it at your own datasource
 

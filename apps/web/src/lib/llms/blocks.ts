@@ -188,7 +188,7 @@ export const RECIPES: Recipe[] = [
   },
   {
     id: "log-viewer",
-    docs: ["tinybird", "table-schema", "data-fetching"],
+    docs: ["examples", "tinybird", "table-schema"],
     title: "Log viewer on Tinybird (live mode, timeline chart)",
     when: "Logs or events live in Tinybird or ClickHouse, and the table should follow new rows as they arrive.",
     blocks: ["data-table", "data-table-example-tinybird"],
