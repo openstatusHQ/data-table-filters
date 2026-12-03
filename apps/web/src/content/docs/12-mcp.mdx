@@ -190,6 +190,10 @@ const handler = createTableMCPHandlerFromManifest({
 export { handler as POST, handler as GET, handler as DELETE };
 ```
 
+The tool pages forward: pass a result's `nextCursor` back as `cursor`. It
+takes no `direction`, so the paging table below applies to
+`createTableMCPHandler` only.
+
 > **Without `authorize`, the route is open.** Anyone who can reach it can
 > read the upstream table with the server's credentials. Pass `authorize` (or
 > guard the route some other way) unless that data is public.
@@ -292,7 +296,7 @@ The handler registers a single MCP tool with these parameters:
 
 ### Pagination & Sorting
 
-Pagination and sorting are part of the `filters` object, derived from your `filterSchema`:
+With `createTableMCPHandler`, pagination and sorting are part of the `filters` object, derived from your `filterSchema`:
 
 | Filter field | Type               | Default  | Description          |
 | ------------ | ------------------ | -------- | -------------------- |

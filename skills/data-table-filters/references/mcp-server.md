@@ -159,7 +159,7 @@ export { handler as POST, handler as GET, handler as DELETE };
 
 - **Without `authorize`, the route is open: anyone who can reach it reads the upstream table with the server's credentials.** `authorize: (request) => boolean | Response | Promise<boolean | Response>` runs before anything else; `false` → 401 JSON, a `Response` is returned as-is.
 - `headers` (`HeadersInit | (() => HeadersInit | Promise<HeadersInit>)`) go upstream only; never into tool results, errors or logs. Every error message is fixed text plus at most the HTTP status (no URL, header value, upstream body or key from the response). Upstream 401/403 → "The upstream … endpoint rejected the credentials (HTTP <status>). Check the headers configured for this MCP server."
-- Capabilities gate the tool: `format: "metadata"` only with `facets` (limited to `facetedColumns`), `total`/`totalRowCount` only when declared, `sort` only over sortable columns. `cursor` takes the previous result's `nextCursor` (string or number). The manifest's `defaults.sort` / `defaults.size` are sent when the call omits them.
+- Capabilities gate the tool: `format: "metadata"` only with `facets` (limited to `facetedColumns`), `total`/`totalRowCount` only when declared, `sort` only over sortable columns. `cursor` takes the previous result's `nextCursor` (string or number); the tool pages forward only and takes no `direction`. The manifest's `defaults.sort` / `defaults.size` are sent when the call omits them.
 - A manifest that cannot be loaded is a JSON-RPC error (HTTP 502); it is not cached.
 
 ## Config
