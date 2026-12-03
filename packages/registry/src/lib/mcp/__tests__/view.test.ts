@@ -90,6 +90,25 @@ describe("buildViewUrl", () => {
     expect(url.searchParams.get("host")).toBe("x");
   });
 
+  // Overwriting the page's parameter would link to something else, and the
+  // link could not be read back.
+  it("never overwrites a parameter of the page with a filter of the same name", () => {
+    const withHost = parseViewUrlOption(
+      "https://app.example.com/logs?host=tenant-a",
+    );
+    const link = buildViewUrl(withHost, schema, {
+      host: "api.example.com",
+      level: ["error"],
+    });
+    expect(new URL(link).searchParams.get("host")).toBe("tenant-a");
+    expect(parseViewLink(link, withHost, schema)).toEqual({
+      level: ["error"],
+    });
+    expect(parseViewLink("?host=x&level=warn", withHost, schema)).toEqual({
+      level: ["warn"],
+    });
+  });
+
   it("does not change the configured URL", () => {
     buildViewUrl(base, schema, { host: "x" });
     expect(base.search).toBe("");
@@ -237,6 +256,6 @@ describe("mergeViewFilters", () => {
     });
     expect(() =>
       mergeViewFilters("?sort=host.desc", undefined, base, schema, strict),
-    ).toThrow(ViewLinkError);
+    ).toThrow("do not fit this table (`sort`)");
   });
 });

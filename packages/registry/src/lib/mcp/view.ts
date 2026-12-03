@@ -59,8 +59,8 @@ export function parseViewUrlOption(viewUrl: string): URL {
 
 /**
  * The link that opens `base` with `filters` applied. Parameters already on
- * `base` are kept (a page may need one to pick the table), except where a
- * filter has the same name.
+ * `base` are kept (a page may need one to pick the table). A filter whose
+ * name is taken by one of them cannot be put in a link and is left out.
  */
 export function buildViewUrl(
   base: URL,
@@ -71,6 +71,9 @@ export function buildViewUrl(
   const serialized = serializeState(schema, filters);
   for (const [key, value] of Object.entries(serialized)) {
     if (PAGING_PARAMS.has(key)) continue;
+    // The page's own parameter wins: overwriting it would point the link at
+    // something else, and `parseViewLink` would then refuse the link.
+    if (base.searchParams.has(key)) continue;
     url.searchParams.set(key, value);
   }
   return url.href;
@@ -87,7 +90,9 @@ function samePath(a: URL, b: URL): boolean {
  * Accepts a full link or just its query string (`?level=error`). A full link
  * has to point at the configured page, and agree with it on any parameter the
  * page itself carries: a link to some other table would otherwise be read as
- * if it were this one.
+ * if it were this one. A bare query string names no page, so there is nothing
+ * to check it against: it is read as filters for this table. Either way, a
+ * parameter the page itself carries is never read as a filter.
  */
 export function parseViewLink(
   link: string,
@@ -131,6 +136,7 @@ export function parseViewLink(
   const stringMap: Record<string, string> = {};
   for (const key of Object.keys(schema)) {
     if (PAGING_PARAMS.has(key)) continue;
+    if (base.searchParams.has(key)) continue;
     const raw = params.get(key);
     if (raw !== null) stringMap[key] = raw;
   }
@@ -191,8 +197,15 @@ export function mergeViewFilters(
   );
   const parsed = filtersZod.safeParse({ ...fromLink, ...explicit });
   if (!parsed.success) {
+    // Only the column name is passed on: it is in the tool's own schema, and
+    // the rest of a Zod message can quote the value.
+    const column = parsed.error.issues[0]?.path[0];
+    const where =
+      typeof column === "string" && Object.hasOwn(schema, column)
+        ? ` (\`${column}\`)`
+        : "";
     throw new ViewLinkError(
-      "The link's filters do not fit this table. Query with `filters` instead.",
+      `The link's filters do not fit this table${where}. Query with \`filters\` instead.`,
     );
   }
   return parsed.data as Record<string, unknown>;

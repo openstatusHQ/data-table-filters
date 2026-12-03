@@ -374,6 +374,13 @@ tool. A few rules keep it predictable:
   the call fails with "That link is not a view of this table".
 - A link cannot ask for more than a call could: its filters are checked
   against the tool's own input schema.
+- A query parameter that `viewUrl` itself carries always belongs to the page:
+  a filter with the same name is left out of links and never read from one.
+- A link holds what was asked for, not the defaults. With
+  `createTableMCPHandlerFromManifest`, a call that leaves out `sort` or
+  `size` is sent upstream with the manifest's `defaults`, while the page
+  applies its own on load. Keep the two the same, or the person may see the
+  rows in a different order than the agent did.
 - Without `viewUrl` there is no `view` parameter and no link in the results.
 
 ## Connecting Clients
