@@ -71,9 +71,7 @@ export async function GET(request: Request): Promise<Response> {
   } catch (error) {
     // A TinybirdError never carries the query, so its message can be shown.
     const message =
-      error instanceof TinybirdError || error instanceof Error
-        ? error.message
-        : "Failed to fetch logs";
+      error instanceof TinybirdError ? error.message : "Failed to fetch logs";
     console.error("[example/logs] GET failed:", error);
     return Response.json({ error: message }, { status: 500 });
   }

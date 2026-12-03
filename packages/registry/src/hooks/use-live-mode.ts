@@ -33,16 +33,9 @@ export function useLiveMode<TData extends { date: Date }>(data: TData[]) {
   const anchorRow = React.useMemo(() => {
     if (!live) return undefined;
 
-    const item = data.find((item) => {
-      // return first item that is there if not timestamp
-      if (!timestamp) return true;
-      // return first item that is after the timestamp
-      if (item.date.getTime() > timestamp) return false;
-      return true;
-      // return first item if no timestamp
-    });
-
-    return item;
+    // The first row at or before the timestamp: the newest one loaded before
+    // live mode was switched on. Without a timestamp, the first row.
+    return data.find((item) => !timestamp || item.date.getTime() <= timestamp);
   }, [live, data, timestamp]);
 
   return { row: anchorRow, timestamp };

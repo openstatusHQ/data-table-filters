@@ -26,7 +26,12 @@ async function main() {
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const template = rows[Math.floor(Math.random() * rows.length)]!;
-    await appendRows([{ ...template, uuid: freshId(), date: new Date() }]);
+    try {
+      await appendRows([{ ...template, uuid: freshId(), date: new Date() }]);
+    } catch (error) {
+      // One failed append (a restart, a network blip) should not end --follow.
+      console.error(error instanceof Error ? error.message : error);
+    }
   }
 }
 

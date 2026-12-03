@@ -9,6 +9,8 @@ describe("decodeJsonResult", () => {
         { name: "at", type: "DateTime64(3)" },
         { name: "maybe", type: "Nullable(DateTime('UTC'))" },
         { name: "n", type: "UInt64" },
+        { name: "big", type: "UInt64" },
+        { name: "lc", type: "LowCardinality(Nullable(DateTime))" },
         { name: "d", type: "Decimal(10, 2)" },
         { name: "s", type: "String" },
       ],
@@ -16,7 +18,9 @@ describe("decodeJsonResult", () => {
         {
           at: "2024-03-01T00:00:00.123Z",
           maybe: null,
-          n: "18446744073709551615",
+          n: "4294967296",
+          big: "18446744073709551615",
+          lc: "2024-03-01T00:00:00Z",
           d: "1.50",
           s: "42",
         },
@@ -26,7 +30,10 @@ describe("decodeJsonResult", () => {
       {
         at: new Date("2024-03-01T00:00:00.123Z"),
         maybe: null,
-        n: 18446744073709551615,
+        n: 4294967296,
+        // Beyond 2^53 a number would round, so the string is kept.
+        big: "18446744073709551615",
+        lc: new Date("2024-03-01T00:00:00Z"),
         d: 1.5,
         s: "42",
       },
@@ -82,6 +89,38 @@ describe("tinybirdQuery", () => {
       "Tinybird rejected the token (HTTP 403).",
     );
     expect((error as TinybirdError).status).toBe(403);
+  });
+
+  it("reports a rejected token to onError too, for the server logs", async () => {
+    const onError = vi.fn();
+    const query = tinybirdQuery({
+      baseUrl: "http://localhost:7181",
+      token: "t",
+      fetch: respond(401, '{"error":"invalid token"}'),
+      onError,
+    });
+    await expect(query(sqlConst("SELECT 1"))).rejects.toThrow("HTTP 401");
+    expect(onError).toHaveBeenCalledWith({
+      status: 401,
+      message: "invalid token",
+    });
+  });
+
+  it("gives up after timeoutMs", async () => {
+    const query = tinybirdQuery({
+      baseUrl: "http://localhost:7181",
+      token: "t",
+      timeoutMs: 10,
+      fetch: ((_url: string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(init.signal!.reason),
+          );
+        })) as typeof fetch,
+    });
+    await expect(query(sqlConst("SELECT 1"))).rejects.toThrow(
+      "Tinybird did not answer within 10 ms.",
+    );
   });
 
   it("hands the server's error to onError and throws a safe message", async () => {

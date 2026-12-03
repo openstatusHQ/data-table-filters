@@ -40,27 +40,28 @@ export function LiveButton({
   useHotKey(handleClick, "j");
 
   React.useEffect(() => {
-    let timeoutId: NodeJS.Timeout;
+    if (!live) return;
+    // A poll that is in flight when live mode turns off (or the effect
+    // re-runs) must not schedule another one once it resolves.
+    let active = true;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
     async function fetchData() {
-      if (live) {
-        await fetchPreviousPage?.();
-        timeoutId = setTimeout(fetchData, REFRESH_INTERVAL);
-      } else {
-        clearTimeout(timeoutId);
-      }
+      await fetchPreviousPage?.();
+      if (!active) return;
+      timeoutId = setTimeout(fetchData, REFRESH_INTERVAL);
     }
 
     fetchData();
 
     return () => {
+      active = false;
       clearTimeout(timeoutId);
     };
   }, [live, fetchPreviousPage]);
 
-  // REMINDER: make sure to reset live when date is set
-  // NOTE: live is intentionally NOT in deps - we only want to reset live when date/sort changes,
-  // not when live itself changes (which would cause immediate reset on toggle)
+  // Filtering the timestamp column or sorting turns live mode off. Turning
+  // live on clears both in the same update, so this does not fire on toggle.
   React.useEffect(() => {
     const hasDate = Array.isArray(date) && date.length > 0;
     const reset = (hasDate || sort) && live;

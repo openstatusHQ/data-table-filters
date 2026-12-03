@@ -1,4 +1,8 @@
-import { tinybirdQuery, type TinybirdQuery } from "@dtf/registry/lib/tinybird";
+import {
+  TinybirdError,
+  tinybirdQuery,
+  type TinybirdQuery,
+} from "@dtf/registry/lib/tinybird";
 import type { ColumnSchema } from "../table-schema";
 
 /**
@@ -6,7 +10,7 @@ import type { ColumnSchema } from "../table-schema";
  * example runs with no configuration; set both variables for Tinybird Cloud.
  */
 export const TINYBIRD_URL = (
-  process.env.TINYBIRD_URL ?? "http://localhost:7181"
+  process.env.TINYBIRD_URL || "http://localhost:7181"
 ).replace(/\/+$/, "");
 
 /** The datasource `tinybird/datasources/logs.datasource` declares. */
@@ -30,7 +34,9 @@ export function tinybirdToken(): Promise<string> {
   }
   if (!isLocal(TINYBIRD_URL)) {
     return Promise.reject(
-      new Error("Set TINYBIRD_TOKEN to a token that can read the logs."),
+      new TinybirdError(
+        "Set TINYBIRD_TOKEN to a token that can read the logs.",
+      ),
     );
   }
   token ??= fetch(`${TINYBIRD_URL}/tokens`)
@@ -44,7 +50,7 @@ export function tinybirdToken(): Promise<string> {
     })
     .catch((error: unknown) => {
       token = undefined;
-      throw new Error(
+      throw new TinybirdError(
         `Could not read a token from Tinybird Local at ${TINYBIRD_URL} (${String(error instanceof Error ? error.message : error)}). Is it running? Start it with: tb local start`,
       );
     });
@@ -100,6 +106,12 @@ export async function appendRows(rows: ColumnSchema[]): Promise<void> {
         body: batch.map((row) => JSON.stringify(toEvent(row))).join("\n"),
       },
     );
+    if (response.status === 401 || response.status === 403) {
+      throw new TinybirdError(
+        `Tinybird rejected the token (HTTP ${response.status}). The token needs append permission on ${DATASOURCE}.`,
+        response.status,
+      );
+    }
     if (!response.ok) {
       throw new Error(
         `Tinybird refused the rows (HTTP ${response.status}): ${await response.text()}. Did you deploy tinybird/datasources/logs.datasource?`,

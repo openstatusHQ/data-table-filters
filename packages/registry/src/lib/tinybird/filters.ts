@@ -3,7 +3,7 @@ import type {
   Filters,
   FilterSelection,
 } from "@dtf/registry/lib/filters";
-import { and, identifier, joinSql, literal, type Sql } from "./sql";
+import { and, identifier, joinSql, literal, sqlConst, type Sql } from "./sql";
 
 /**
  * Schema key → ClickHouse column name.
@@ -29,33 +29,33 @@ export function opToSql(op: FilterOp, column: string): Sql {
     case "substring":
       // Case-insensitive, matching the other engines. A plain substring
       // search: `%` and `_` in the value mean themselves, not wildcards.
-      return {
-        sql: `positionCaseInsensitiveUTF8(${col}, ${literal(op.value).sql}) > 0`,
-      };
+      return sqlConst(
+        `positionCaseInsensitiveUTF8(${col}, ${literal(op.value).sql}) > 0`,
+      );
 
     case "equals":
-      return { sql: `${col} = ${literal(op.value).sql}` };
+      return sqlConst(`${col} = ${literal(op.value).sql}`);
 
     case "oneOf":
-      return {
-        sql: `${col} IN (${joinSql(op.values.map(literal), ", ").sql})`,
-      };
+      return sqlConst(
+        `${col} IN (${joinSql(op.values.map(literal), ", ").sql})`,
+      );
 
     case "overlaps":
       // Array column: any member in the set.
-      return {
-        sql: `hasAny(${col}, [${joinSql(op.values.map(literal), ", ").sql}])`,
-      };
+      return sqlConst(
+        `hasAny(${col}, [${joinSql(op.values.map(literal), ", ").sql}])`,
+      );
 
     case "numberRange":
-      return {
-        sql: `${col} BETWEEN ${literal(op.min).sql} AND ${literal(op.max).sql}`,
-      };
+      return sqlConst(
+        `${col} BETWEEN ${literal(op.min).sql} AND ${literal(op.max).sql}`,
+      );
 
     case "dateRange":
-      return {
-        sql: `${col} >= ${literal(op.from).sql} AND ${col} <= ${literal(op.to).sql}`,
-      };
+      return sqlConst(
+        `${col} >= ${literal(op.from).sql} AND ${col} <= ${literal(op.to).sql}`,
+      );
   }
 }
 

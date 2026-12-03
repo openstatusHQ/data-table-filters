@@ -23,14 +23,28 @@ type JsonResult = {
   error?: string;
 };
 
-/** `DateTime`, `DateTime64(3)`, `Nullable(DateTime('UTC'))`, … */
+/** `Nullable(…)` and `LowCardinality(…)` wrappers, in either order. */
+const WRAPPERS = "(?:(?:Nullable|LowCardinality)\\()*";
+
+/** `DateTime`, `DateTime64(3)`, `LowCardinality(Nullable(DateTime))`, … */
 function isDateType(type: string): boolean {
-  return /^(Nullable\()?(LowCardinality\()?DateTime/.test(type);
+  return new RegExp(`^${WRAPPERS}DateTime`).test(type);
 }
 
 /** Integer and decimal types a client may receive as strings. */
 function isNumericType(type: string): boolean {
-  return /^(Nullable\()?(U?Int|Float|Decimal)/.test(type);
+  return new RegExp(`^${WRAPPERS}(U?Int|Float|Decimal)`).test(type);
+}
+
+/**
+ * A quoted number as a number, unless that would change it: an integer
+ * beyond 2^53 (a `UInt64` id, say) stays the string it arrived as.
+ */
+function decodeNumber(value: string): number | string {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  if (/^-?\d+$/.test(value) && !Number.isSafeInteger(n)) return value;
+  return n;
 }
 
 /**
@@ -57,7 +71,9 @@ export function decodeJsonResult(
     }
     for (const key of numbers) {
       const value = out[key];
-      if (typeof value === "string" && value !== "") out[key] = Number(value);
+      if (typeof value === "string" && value !== "") {
+        out[key] = decodeNumber(value);
+      }
     }
     return out;
   });
@@ -79,6 +95,8 @@ export type TinybirdClientConfig = {
    * error.
    */
   onError?: (detail: { status: number; message: string }) => void;
+  /** Give up on a query after this long. Defaults to 30 seconds. */
+  timeoutMs?: number;
 };
 
 /**
@@ -91,6 +109,20 @@ export type TinybirdClientConfig = {
 export function tinybirdQuery(config: TinybirdClientConfig): TinybirdQuery {
   const doFetch = config.fetch ?? fetch;
   const url = `${config.baseUrl.replace(/\/+$/, "")}/v0/sql`;
+  const timeoutMs = config.timeoutMs ?? 30_000;
+
+  async function reportError(response: Response): Promise<void> {
+    if (!config.onError) return;
+    const text = await response.text().catch(() => "");
+    let message = text;
+    try {
+      message = (JSON.parse(text) as JsonResult).error ?? text;
+    } catch {
+      // Not JSON; pass the text on.
+    }
+    config.onError({ status: response.status, message });
+  }
+
   return async (sql) => {
     let response: Response;
     try {
@@ -101,27 +133,25 @@ export function tinybirdQuery(config: TinybirdClientConfig): TinybirdQuery {
           "content-type": "application/x-www-form-urlencoded",
         },
         body: new URLSearchParams({ q: `${sql.sql}${SUFFIX}` }),
+        signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError") {
+        throw new TinybirdError(
+          `Tinybird did not answer within ${timeoutMs} ms.`,
+        );
+      }
       throw new TinybirdError("Could not reach Tinybird.");
     }
     if (response.status === 401 || response.status === 403) {
+      await reportError(response);
       throw new TinybirdError(
         `Tinybird rejected the token (HTTP ${response.status}).`,
         response.status,
       );
     }
     if (!response.ok) {
-      if (config.onError) {
-        const text = await response.text().catch(() => "");
-        let message = text;
-        try {
-          message = (JSON.parse(text) as JsonResult).error ?? text;
-        } catch {
-          // Not JSON; pass the text on.
-        }
-        config.onError({ status: response.status, message });
-      }
+      await reportError(response);
       throw new TinybirdError(
         `Tinybird answered HTTP ${response.status}.`,
         response.status,

@@ -18,11 +18,16 @@
  * and are still checked before they are quoted.
  */
 
-/** A piece of SQL. Only this module and its callers' constants make one. */
-export type Sql = { readonly sql: string };
+declare const sqlBrand: unique symbol;
+
+/**
+ * A piece of SQL. Branded, so a plain `{ sql }` object does not type-check:
+ * only this module makes one, from a literal, an identifier or a constant.
+ */
+export type Sql = { readonly sql: string; readonly [sqlBrand]: true };
 
 function raw(text: string): Sql {
-  return { sql: text };
+  return { sql: text } as Sql;
 }
 
 /** Constant SQL written in this codebase. Never pass request data here. */

@@ -193,7 +193,7 @@ export const RECIPES: Recipe[] = [
     when: "Logs or events live in Tinybird or ClickHouse, and the table should follow new rows as they arrive.",
     blocks: ["data-table", "data-table-example-tinybird"],
     notes:
-      "Installs app/example/logs on top of the infinite example, the Tinybird handler, live mode, and tinybird/datasources/logs.datasource. Run tb local start and tb deploy, load rows with npx tsx app/example/logs/seed.ts --follow, then open /example/logs. Point columnMapping in app/example/logs/api/route.ts at your own datasource when the logs are yours.",
+      "Installs app/example/logs on top of the infinite example, the Tinybird handler, live mode, and tinybird/datasources/logs.datasource. Run tb local start, then tb deploy from the tinybird folder (cd tinybird && tb deploy), load rows with npx tsx app/example/logs/seed.ts --follow, then open /example/logs. Point columnMapping in app/example/logs/api/route.ts at your own datasource when the logs are yours.",
   },
   {
     id: "client-side-table",

@@ -60,6 +60,11 @@ export type TinybirdHandlerConfig = {
   tiebreakColumn?: string;
   defaultSize?: number;
   /**
+   * The largest page a request can ask for; `size` comes from the URL and
+   * goes into `LIMIT`. Defaults to 500.
+   */
+  maxSize?: number;
+  /**
    * Extra fields merged into each row, keyed by the name they appear under: a
    * column name, or an expression built with `sqlConst`. Never filtered or
    * sorted.
@@ -140,6 +145,7 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
     cursorColumn,
     tiebreakColumn,
     defaultSize = 40,
+    maxSize = 500,
   } = config;
   const { sliderKeys, facetKeys, dateKeys } = deriveKeys(filters);
   const from = identifier(config.datasource);
@@ -176,6 +182,8 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
   // Positional aliases, mapped back to schema keys in JavaScript. ClickHouse
   // lets an alias shadow a column of the same name in WHERE and ORDER BY, so
   // `b AS a, c AS b` would filter `b` as `c`. `__dtf_N` names no real column.
+  // The facet, count and chart queries use `__dtf_` aliases for the same
+  // reason: `count() AS total` would shadow a column named `total`.
   const projected: { key: string; expr: string }[] = [
     ...Object.entries(columnMapping).map(([key, column]) => ({
       key,
@@ -208,16 +216,19 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
     const col = identifier(columnMapping[key]!).sql;
     const [row] = await query(
       sqlConst(
-        `SELECT min(${col}) AS min, max(${col}) AS max, count() AS total FROM ${from.sql}${where(condition).sql}`,
+        `SELECT min(${col}) AS __dtf_min, max(${col}) AS __dtf_max, count() AS __dtf_total FROM ${from.sql}${where(condition).sql}`,
       ),
     );
-    const total = toNumber(row?.total);
-    // ClickHouse's min/max over no rows is the type's default (0), not NULL.
+    const total = toNumber(row?.__dtf_total);
+    // ClickHouse's min/max over no rows is the type's default (0), not NULL;
+    // over a Nullable column of only NULLs it is NULL.
+    const min = row?.__dtf_min;
+    const max = row?.__dtf_max;
     return {
       rows: [],
       total,
-      min: total > 0 ? toNumber(row?.min) : undefined,
-      max: total > 0 ? toNumber(row?.max) : undefined,
+      min: total > 0 && min != null ? toNumber(min) : undefined,
+      max: total > 0 && max != null ? toNumber(max) : undefined,
     };
   }
 
@@ -230,12 +241,12 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
       specByKey.get(key)?.kind === "array" ? `arrayJoin(${col})` : col;
     const result = await query(
       sqlConst(
-        `SELECT ${value} AS value, count() AS total FROM ${from.sql}${where(condition).sql} GROUP BY value ORDER BY total DESC, value ASC`,
+        `SELECT ${value} AS __dtf_value, count() AS __dtf_total FROM ${from.sql}${where(condition).sql} GROUP BY __dtf_value ORDER BY __dtf_total DESC, __dtf_value ASC`,
       ),
     );
     const rows = result.map((r) => ({
-      value: r.value as string | number | boolean,
-      total: toNumber(r.total),
+      value: r.__dtf_value as string | number | boolean,
+      total: toNumber(r.__dtf_total),
     }));
     const total = rows.reduce((sum, r) => sum + r.total, 0);
     const numbers = rows
@@ -269,7 +280,7 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
         typeof search.size === "number" &&
         Number.isInteger(search.size) &&
         search.size > 0
-          ? search.size
+          ? Math.min(search.size, maxSize)
           : defaultSize;
       const sort = (search.sort as TinybirdSortDescriptor) ?? null;
       const cursor = (search.cursor as Date | number | null) ?? null;
@@ -314,7 +325,7 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
         ? Promise.all([
             query(
               sqlConst(
-                `SELECT count() AS total, countIf(${filtered}) AS filtered, minIf(${cursorId}, ${filtered}) AS lo, maxIf(${cursorId}, ${filtered}) AS hi FROM ${from.sql}`,
+                `SELECT count() AS __dtf_total, countIf(${filtered}) AS __dtf_filtered, minIf(${cursorId}, ${filtered}) AS __dtf_lo, maxIf(${cursorId}, ${filtered}) AS __dtf_hi FROM ${from.sql}`,
               ),
             ),
             Promise.all(sliderKeys.map((k) => sliderFacet(k, pass2Where))),
@@ -334,10 +345,18 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
       );
       const order = direction === "prev" ? "ASC" : "DESC";
       const orderParts = [`${cursorId} ${order}`];
-      const sortColumn = sort ? columnMapping[sort.id] : undefined;
+      // Own keys only: `sort.id` comes from the URL, and `constructor` must
+      // not resolve to Object.prototype's.
+      const sortColumn =
+        sort && Object.hasOwn(columnMapping, sort.id)
+          ? columnMapping[sort.id]
+          : undefined;
       if (sort && sortColumn) {
+        // A prev page is fetched backwards and reversed, so its sort is
+        // flipped too, like the cursor and the tiebreak.
+        const desc = sort.desc !== (direction === "prev");
         orderParts.push(
-          `${identifier(sortColumn).sql} ${sort.desc ? "DESC" : "ASC"}`,
+          `${identifier(sortColumn).sql} ${desc ? "DESC" : "ASC"}`,
         );
       }
       if (tiebreakId) orderParts.push(`${tiebreakId} ${order}`);
@@ -365,12 +384,12 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
       if (metaRows) {
         const [countsRows, sliderFacets, otherFacets] = metaRows;
         const counts = countsRows[0] ?? {};
-        totalRowCount = toNumber(counts.total);
-        filterRowCount = toNumber(counts.filtered);
+        totalRowCount = toNumber(counts.__dtf_total);
+        filterRowCount = toNumber(counts.__dtf_filtered);
         // `minIf` over no rows is the epoch, not NULL: only trust it when the
         // filtered set is non-empty.
-        const lo = toDate(counts.lo);
-        const hi = toDate(counts.hi);
+        const lo = toDate(counts.__dtf_lo);
+        const hi = toDate(counts.__dtf_hi);
         if (!range && filterRowCount > 0 && lo && hi) {
           range = { from: lo, to: hi };
         }
@@ -420,9 +439,7 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
       // skip every row still in flight when it ran.
       const prevCursor = firstRow
         ? cursorValue(firstRow[cursorColumn])
-        : cursor != null
-          ? at.getTime()
-          : Date.now();
+        : at.getTime();
 
       return {
         data: page,
@@ -458,6 +475,10 @@ export type TimelineBucket = { timestamp: number; [group: string]: number };
  * Buckets are aligned to the epoch in UTC. Only buckets with rows are
  * returned, as with the Drizzle example. Every bucket carries a count for
  * every value in `values` (0 when absent), plus any other value it saw.
+ *
+ * `timestamp` is the bucket's own key in the chart's data shape, so rows
+ * whose group value is literally `"timestamp"` cannot be charted and are left
+ * out of the counts.
  */
 export async function timelineChart(
   scope: TinybirdQueryScope,
@@ -488,23 +509,23 @@ export async function timelineChart(
   const group = identifier(groupColumn).sql;
   const rows = await scope.query(
     sqlConst(
-      `SELECT toUnixTimestamp(toStartOfInterval(${time}, toIntervalSecond(${literal(seconds).sql}), 'UTC')) * 1000 AS bucket, toString(${group}) AS value, count() AS total FROM ${scope.from.sql}${where(scope.where).sql} GROUP BY bucket, value ORDER BY bucket ASC`,
+      `SELECT toUnixTimestamp(toStartOfInterval(${time}, toIntervalSecond(${literal(seconds).sql}), 'UTC')) * 1000 AS __dtf_bucket, toString(${group}) AS __dtf_value, count() AS __dtf_total FROM ${scope.from.sql}${where(scope.where).sql} GROUP BY __dtf_bucket, __dtf_value ORDER BY __dtf_bucket ASC`,
     ),
   );
 
   const buckets = new Map<number, TimelineBucket>();
   for (const row of rows) {
-    const timestamp = toNumber(row.bucket);
+    const timestamp = toNumber(row.__dtf_bucket);
     let bucket = buckets.get(timestamp);
     if (!bucket) {
       bucket = { timestamp };
       for (const value of options.values ?? []) bucket[value] = 0;
       buckets.set(timestamp, bucket);
     }
-    const value = String(row.value);
+    const value = String(row.__dtf_value);
     // A group literally named "timestamp" would overwrite the bucket's time.
     if (value === "timestamp") continue;
-    bucket[value] = (bucket[value] ?? 0) + toNumber(row.total);
+    bucket[value] = (bucket[value] ?? 0) + toNumber(row.__dtf_total);
   }
   return [...buckets.values()];
 }

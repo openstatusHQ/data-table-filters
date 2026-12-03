@@ -28,8 +28,15 @@ function fakeQuery(page: Record<string, unknown>[] = []) {
   const seen: string[] = [];
   const query: TinybirdQuery = async ({ sql }) => {
     seen.push(sql);
-    if (sql.startsWith("SELECT count() AS total")) {
-      return [{ total: 0, filtered: 0, lo: new Date(0), hi: new Date(0) }];
+    if (sql.startsWith("SELECT count() AS __dtf_total")) {
+      return [
+        {
+          __dtf_total: 0,
+          __dtf_filtered: 0,
+          __dtf_lo: new Date(0),
+          __dtf_hi: new Date(0),
+        },
+      ];
     }
     if (sql.includes("AS __dtf_0")) return page;
     return [];
@@ -145,7 +152,8 @@ describe("createTinybirdHandler queries", () => {
     const page = seen.find((sql) => sql.includes("AS __dtf_0"))!;
     expect(page).toContain("`ts` > fromUnixTimestamp64Milli");
     expect(page).toMatch(
-      /ORDER BY `ts` ASC, `latency` DESC, `id` ASC LIMIT 6$/,
+      // The sort flips with the cursor: read backwards, then reversed.
+      /ORDER BY `ts` ASC, `latency` ASC, `id` ASC LIMIT 6$/,
     );
   });
 
@@ -167,6 +175,55 @@ describe("createTinybirdHandler queries", () => {
     expect(page).toMatch(/ORDER BY `ts` DESC LIMIT 11$/);
   });
 
+  it("ignores a sort on an inherited key like constructor", async () => {
+    const { query, seen } = fakeQuery();
+    const handler = createTinybirdHandler({
+      query,
+      datasource: "logs",
+      filters,
+      columnMapping: mapping,
+      cursorColumn: "date",
+    });
+    await handler.execute({ sort: { id: "constructor", desc: false } });
+    const page = seen.find((sql) => sql.includes("AS __dtf_0"))!;
+    expect(page).toMatch(/ORDER BY `ts` DESC LIMIT 41$/);
+  });
+
+  it("caps the page size at maxSize", async () => {
+    const { query, seen } = fakeQuery();
+    const handler = createTinybirdHandler({
+      query,
+      datasource: "logs",
+      filters,
+      columnMapping: mapping,
+      cursorColumn: "date",
+      maxSize: 100,
+    });
+    await handler.execute({ size: 1_000_000 });
+    const page = seen.find((sql) => sql.includes("AS __dtf_0"))!;
+    expect(page).toMatch(/LIMIT 101$/);
+  });
+
+  it("leaves slider bounds out when a Nullable column holds only NULLs", async () => {
+    const handler = createTinybirdHandler({
+      query: async ({ sql }) =>
+        sql.startsWith("SELECT min(")
+          ? [{ __dtf_min: null, __dtf_max: null, __dtf_total: 4 }]
+          : [],
+      datasource: "logs",
+      filters,
+      columnMapping: mapping,
+      cursorColumn: "date",
+    });
+    const result = await handler.execute({});
+    expect(result.facets.latency).toEqual({
+      rows: [],
+      total: 4,
+      min: undefined,
+      max: undefined,
+    });
+  });
+
   it("computes slider bounds without the slider filter and facets with all filters", async () => {
     const { query, seen } = fakeQuery();
     const handler = createTinybirdHandler({
@@ -180,7 +237,9 @@ describe("createTinybirdHandler queries", () => {
     const slider = seen.find((sql) => sql.startsWith("SELECT min(`latency`)"))!;
     expect(slider).toContain("`lvl` IN");
     expect(slider).not.toContain("BETWEEN");
-    const facet = seen.find((sql) => sql.startsWith("SELECT `lvl` AS value"))!;
+    const facet = seen.find((sql) =>
+      sql.startsWith("SELECT `lvl` AS __dtf_value"),
+    )!;
     expect(facet).toContain("`latency` BETWEEN 1 AND 2");
   });
 
@@ -188,9 +247,16 @@ describe("createTinybirdHandler queries", () => {
     const handler = createTinybirdHandler({
       query: async ({ sql }) =>
         sql.startsWith("SELECT count()")
-          ? [{ total: 3, filtered: 0, lo: new Date(0), hi: new Date(0) }]
+          ? [
+              {
+                __dtf_total: 3,
+                __dtf_filtered: 0,
+                __dtf_lo: new Date(0),
+                __dtf_hi: new Date(0),
+              },
+            ]
           : sql.startsWith("SELECT min(")
-            ? [{ min: 0, max: 0, total: 0 }]
+            ? [{ __dtf_min: 0, __dtf_max: 0, __dtf_total: 0 }]
             : [],
       datasource: "logs",
       filters,
@@ -285,9 +351,9 @@ describe("timelineChart", () => {
 
   it("pivots rows into buckets with a count for every listed value", async () => {
     const { scope, seen } = scopeFor([
-      { bucket: 0, value: "error", total: 2 },
-      { bucket: 0, value: "other", total: 1 },
-      { bucket: 5000, value: "success", total: 4 },
+      { __dtf_bucket: 0, __dtf_value: "error", __dtf_total: 2 },
+      { __dtf_bucket: 0, __dtf_value: "other", __dtf_total: 1 },
+      { __dtf_bucket: 5000, __dtf_value: "success", __dtf_total: 4 },
     ]);
     const chart = await timelineChart(scope, {
       groupBy: "level",
@@ -298,13 +364,13 @@ describe("timelineChart", () => {
       { timestamp: 5000, success: 4, error: 0 },
     ]);
     expect(seen[0]).toBe(
-      "SELECT toUnixTimestamp(toStartOfInterval(`ts`, toIntervalSecond(5), 'UTC')) * 1000 AS bucket, toString(`lvl`) AS value, count() AS total FROM `logs` WHERE `lvl` = 1 GROUP BY bucket, value ORDER BY bucket ASC",
+      "SELECT toUnixTimestamp(toStartOfInterval(`ts`, toIntervalSecond(5), 'UTC')) * 1000 AS __dtf_bucket, toString(`lvl`) AS __dtf_value, count() AS __dtf_total FROM `logs` WHERE `lvl` = 1 GROUP BY __dtf_bucket, __dtf_value ORDER BY __dtf_bucket ASC",
     );
   });
 
   it("never lets a group named timestamp overwrite the bucket time", async () => {
     const { scope } = scopeFor([
-      { bucket: 5000, value: "timestamp", total: 9 },
+      { __dtf_bucket: 5000, __dtf_value: "timestamp", __dtf_total: 9 },
     ]);
     expect(await timelineChart(scope, { groupBy: "level" })).toEqual([
       { timestamp: 5000 },

@@ -5,6 +5,7 @@ import {
   identifier,
   literal,
   numberLiteral,
+  sqlConst,
   stringLiteral,
   where,
 } from "../sql";
@@ -33,8 +34,14 @@ describe("stringLiteral", () => {
   });
 
   it("keeps only hex digits between the quotes, whatever the value", () => {
-    for (const value of ["x' OR 1=1 --", "50%", "{{x}}", "a\\'b", "\u0000"]) {
-      expect(stringLiteral(value).sql).toMatch(/^unhex\('[0-9a-f]*'\)$/);
+    for (const [value, expected] of [
+      ["x' OR 1=1 --", "7827204f5220313d31202d2d"],
+      ["50%", "353025"],
+      ["{{x}}", "7b7b787d7d"],
+      ["a\\'b", "615c2762"],
+      ["\u0000", "00"],
+    ] as const) {
+      expect(stringLiteral(value).sql).toBe(`unhex('${expected}')`);
     }
   });
 });
@@ -83,7 +90,7 @@ describe("literal", () => {
 
 describe("and / where", () => {
   it("parenthesizes each part", () => {
-    expect(and([{ sql: "a = 1" }, { sql: "b = 2 OR c = 3" }])!.sql).toBe(
+    expect(and([sqlConst("a = 1"), sqlConst("b = 2 OR c = 3")])!.sql).toBe(
       "(a = 1) AND (b = 2 OR c = 3)",
     );
   });
@@ -91,6 +98,6 @@ describe("and / where", () => {
   it("is empty without parts", () => {
     expect(and([])).toBeUndefined();
     expect(where(undefined).sql).toBe("");
-    expect(where({ sql: "x" }).sql).toBe(" WHERE x");
+    expect(where(sqlConst("x")).sql).toBe(" WHERE x");
   });
 });

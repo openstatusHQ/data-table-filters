@@ -109,8 +109,37 @@ function Table() {
   // behind a marker row.
   const liveMode = useLiveMode(flatData);
 
-  const meta = getMetaPage(data)?.meta;
+  const metaPage = getMetaPage(data);
+  const meta = metaPage?.meta;
   const facets = meta?.facets;
+
+  // Live polls prepend pages after the meta was counted. Add their rows so
+  // the counts in the footer and sheet include them.
+  const prepended = React.useMemo(() => {
+    const pages = data?.pages ?? [];
+    const metaIndex = metaPage ? pages.indexOf(metaPage) : -1;
+    return pages
+      .slice(0, Math.max(metaIndex, 0))
+      .reduce((sum, page) => sum + (page.data?.length ?? 0), 0);
+  }, [data?.pages, metaPage]);
+  const totalRows =
+    meta?.totalRowCount === undefined
+      ? undefined
+      : meta.totalRowCount + prepended;
+  const filterRows =
+    meta?.filterRowCount === undefined
+      ? undefined
+      : meta.filterRowCount + prepended;
+
+  const getRowClassName = React.useCallback(
+    (row: { original: ColumnSchema }) =>
+      cn(
+        getLevelRowClassName(row.original.level),
+        row.original.date.getTime() <= (liveMode.timestamp ?? -1) &&
+          "opacity-50",
+      ),
+    [liveMode.timestamp],
+  );
 
   const defaultColumnFilters = Object.entries(search)
     .filter(([key, value]) => !STATE_KEYS.has(key) && isActive(value))
@@ -125,8 +154,8 @@ function Table() {
     <DataTableInfinite
       columns={columns}
       data={flatData}
-      totalRows={meta?.totalRowCount}
-      filterRows={meta?.filterRowCount}
+      totalRows={totalRows}
+      filterRows={filterRows}
       totalRowsFetched={flatData.length}
       defaultColumnFilters={defaultColumnFilters}
       defaultColumnSorting={search.sort ? [search.sort] : undefined}
@@ -139,13 +168,7 @@ function Table() {
       hasNextPage={hasNextPage}
       fetchPreviousPage={fetchPreviousPage}
       getRowId={(row) => row.uuid}
-      getRowClassName={(row) =>
-        cn(
-          getLevelRowClassName(row.original.level),
-          row.original.date.getTime() <= (liveMode.timestamp ?? -1) &&
-            "opacity-50",
-        )
-      }
+      getRowClassName={getRowClassName}
       renderLiveRow={(props) => {
         if (!liveMode.timestamp) return null;
         if (props?.row.original.uuid !== liveMode.row?.uuid) return null;
@@ -175,8 +198,8 @@ function Table() {
       sheetSlot={
         <SheetSlot
           sheetFields={sheetFields}
-          totalRows={meta?.totalRowCount ?? 0}
-          filterRows={meta?.filterRowCount ?? 0}
+          totalRows={totalRows ?? 0}
+          filterRows={filterRows ?? 0}
           totalRowsFetched={flatData.length}
         />
       }

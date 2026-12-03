@@ -62,6 +62,9 @@ TINYBIRD_TOKEN=p.ey...                 # a token that can read the datasource
 | `app/example/logs/tinybird.ts`          | URL, token, the query function, and the row → event mapping |
 | `app/example/logs/seed.ts`              | Appends rows through the Events API                         |
 | `app/example/logs/client.tsx`           | The table with live mode                                    |
+| `app/example/logs/page.tsx`             | The page: parses the URL state and renders the client       |
+| `app/example/logs/schema.ts`            | The URL state: the example's filters plus `live`            |
+| `app/example/logs/query-options.ts`     | The query options for `/example/logs/api`                   |
 | `tinybird/datasources/logs.datasource`  | The datasource the route reads                              |
 
 ### Pointing it at your own datasource
@@ -102,10 +105,15 @@ const handler = createTinybirdHandler({
 - **`tiebreakColumn`** is a unique column ordered last. Without it, rows sharing a timestamp keep their page but can swap places between refetches. ClickHouse has no primary key to default to, so name one.
 - **Every filterable key must be mapped.** The handler throws at construction if one is missing, rather than silently not filtering.
 - **`select`** adds fields that are never filtered or sorted: a column name, or an expression built with `sqlConst`.
+- **`maxSize`** (default 500) caps the page size a request can ask for. `defaultSize` (default 40) applies when it asks for none.
 
 In `GET`, pass `meta: false` for pagination requests and live polls. The client keeps the meta from the first page, so this skips the counts and facets queries entirely:
 
 ```ts
+import { LEVELS } from "../table-schema";
+import { searchParamsCache } from "../schema";
+import SuperJSON from "superjson";
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const search = searchParamsCache.parse(Object.fromEntries(url.searchParams));
@@ -165,7 +173,7 @@ const liveMode = useLiveMode(flatData);
 />;
 ```
 
-While live mode is on, the button polls every five seconds. Each poll asks for the oldest page of rows newer than the newest one loaded, so a burst arrives over a few polls without a gap. A poll that finds nothing keeps its cursor instead of moving it to the clock: Tinybird makes an appended row queryable a moment after its timestamp, and moving on would skip it. Filtering the time column or sorting turns live mode off. Press `⌘J` (`Ctrl+J`) to toggle it.
+While live mode is on, the button polls every five seconds. Each poll asks for the oldest page of rows newer than the newest one loaded, so a burst arrives over a few polls without a gap. With the Tinybird handler, a poll that finds nothing keeps its cursor instead of moving it to the clock: Tinybird makes an appended row queryable a moment after its timestamp, and moving on would skip it. (The Drizzle handler still moves an empty poll's cursor to the current time.) Filtering the time column or sorting turns live mode off. Press `⌘J` (`Ctrl+J`) to toggle it.
 
 ### How values reach Tinybird
 
@@ -178,7 +186,9 @@ Tinybird's template parameters are not used. A `String` parameter arrives with e
 
 Column and datasource names come from your configuration, never from a request, and are still checked against `[A-Za-z_][A-Za-z0-9_.]*` before they are quoted. A sort on a key that is not in the mapping is ignored.
 
-The token is only ever sent to `baseUrl`. When Tinybird answers with an error, the thrown `TinybirdError` says only the HTTP status, because Tinybird's own message can quote the query. That message goes to `onError` for your server logs.
+The token is only ever sent to `baseUrl`. When Tinybird answers with an error, including a rejected token (401 or 403), the thrown `TinybirdError` says only the HTTP status, because Tinybird's own message can quote the query. That message goes to `onError` for your server logs. A query that gets no answer within `timeoutMs` (default 30,000) is aborted and throws a `TinybirdError` too.
+
+ClickHouse sends 64-bit integers as quoted strings. The client turns them back into numbers only when that is exact: a `UInt64` beyond `Number.MAX_SAFE_INTEGER` (an id, say) stays the string it arrived as, so check for both types or project the column with `toString(...)` to always get a string.
 
 ### Semantics
 
