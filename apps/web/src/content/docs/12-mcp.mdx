@@ -427,9 +427,10 @@ How it fits together:
   The request is rebuilt first: each column value goes through the table's
   own parser, `sort` must name a sortable column, `size` must be a positive
   integer and `direction` must be `next` or `prev`; the `cursor` is passed
-  through as the endpoint sent it. Nothing else is forwarded, `uuid` and
-  `live` included. The view reads the manifest through `table_manifest` the
-  same way.
+  through as the endpoint sent it. Nothing else the view sends is
+  forwarded, `uuid` and `live` included; a query string you put on
+  `dataUrl` yourself is kept. The view reads the manifest through
+  `table_manifest` the same way.
 - **The agent's result is unchanged.** The model still reads the same text.
   The view gets the same result as `structuredContent`, plus `viewSearch`,
   the query string it starts from.
