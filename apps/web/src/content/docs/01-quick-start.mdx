@@ -151,28 +151,29 @@ The registry is listed in the [shadcn directory](https://ui.shadcn.com/docs/dire
 so the name resolves with no `registries` entry in `components.json`. The JSON
 form, `https://data-table.openstatus.dev/r/<block>.json`, works too.
 
-| Block                          | Install                                            | What it adds                                                                               |
-| ------------------------------ | -------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `data-table`                   | `@data-table-filters/data-table`                   | Core: table engine, store, 4 filter types, memory adapter                                  |
-| `data-table-schema`            | `@data-table-filters/data-table-schema`            | Declarative schema system with `col.*` factories and `DataTableAuto`                       |
-| `data-table-cell`              | `@data-table-filters/data-table-cell`              | Cell renderers: badges, bars, heatmaps, status codes, timestamps                           |
-| `data-table-sheet`             | `@data-table-filters/data-table-sheet`             | Row detail side panel                                                                      |
-| `data-table-filter-command`    | `@data-table-filters/data-table-filter-command`    | Command palette with history and keyboard shortcuts                                        |
-| `data-table-nuqs`              | `@data-table-filters/data-table-nuqs`              | nuqs URL state adapter                                                                     |
-| `data-table-zustand`           | `@data-table-filters/data-table-zustand`           | zustand state adapter                                                                      |
-| `data-table-drizzle`           | `@data-table-filters/data-table-drizzle`           | Drizzle ORM server-side helpers                                                            |
-| `data-table-tinybird`          | `@data-table-filters/data-table-tinybird`          | Tinybird (ClickHouse) server-side handler: filters, facets, cursor, chart buckets          |
-| `data-table-query`             | `@data-table-filters/data-table-query`             | React Query infinite query integration                                                     |
-| `data-table-filter-command-ai` | `@data-table-filters/data-table-filter-command-ai` | Natural language → filter inference                                                        |
-| `data-table-mcp`               | `@data-table-filters/data-table-mcp`               | MCP server endpoint for AI agents                                                          |
-| `data-table-mcp-app`           | `@data-table-filters/data-table-mcp-app`           | Draws `query_table` results as the table itself inside MCP Apps hosts such as Claude       |
-| `data-table-actions`           | `@data-table-filters/data-table-actions`           | Row and bulk actions rendered from server metadata                                         |
-| `data-table-remote`            | `@data-table-filters/data-table-remote`            | Headless table that renders from an API endpoint's manifest                                |
-| `data-table-proxy`             | `@data-table-filters/data-table-proxy`             | Same-origin route that adds an upstream API key server-side                                |
-| `data-table-chart`             | `@data-table-filters/data-table-chart`             | Timeline chart over the table: stacked buckets per level, drag to zoom the time filter     |
-| `data-table-example-infinite`  | `@data-table-filters/data-table-example-infinite`  | Ready-to-run `/example` route: schema, mock API, infinite table with URL state             |
-| `data-table-live`              | `@data-table-filters/data-table-live`              | Live mode: a toolbar button that polls for new rows, and the marker row                    |
-| `data-table-example-tinybird`  | `@data-table-filters/data-table-example-tinybird`  | Ready-to-run `/example/logs` log viewer on Tinybird, with live mode and the timeline chart |
+| Block                          | Install                                            | What it adds                                                                                             |
+| ------------------------------ | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `data-table`                   | `@data-table-filters/data-table`                   | Core: table engine, store, 4 filter types, memory adapter                                                |
+| `data-table-schema`            | `@data-table-filters/data-table-schema`            | Declarative schema system with `col.*` factories and `DataTableAuto`                                     |
+| `data-table-cell`              | `@data-table-filters/data-table-cell`              | Cell renderers: badges, bars, heatmaps, status codes, timestamps                                         |
+| `data-table-sheet`             | `@data-table-filters/data-table-sheet`             | Row detail side panel                                                                                    |
+| `data-table-filter-command`    | `@data-table-filters/data-table-filter-command`    | Command palette with history and keyboard shortcuts                                                      |
+| `data-table-nuqs`              | `@data-table-filters/data-table-nuqs`              | nuqs URL state adapter                                                                                   |
+| `data-table-zustand`           | `@data-table-filters/data-table-zustand`           | zustand state adapter                                                                                    |
+| `data-table-drizzle`           | `@data-table-filters/data-table-drizzle`           | Drizzle ORM server-side helpers                                                                          |
+| `data-table-tinybird`          | `@data-table-filters/data-table-tinybird`          | Tinybird (ClickHouse) server-side handler: filters, facets, cursor, chart buckets                        |
+| `data-table-query`             | `@data-table-filters/data-table-query`             | React Query infinite query integration                                                                   |
+| `data-table-filter-command-ai` | `@data-table-filters/data-table-filter-command-ai` | Natural language → filter inference                                                                      |
+| `data-table-mcp`               | `@data-table-filters/data-table-mcp`               | MCP server endpoint for AI agents                                                                        |
+| `data-table-mcp-app`           | `@data-table-filters/data-table-mcp-app`           | Draws `query_table` results as the table itself inside MCP Apps hosts such as Claude                     |
+| `data-table-actions`           | `@data-table-filters/data-table-actions`           | Row and bulk actions rendered from server metadata                                                       |
+| `data-table-remote`            | `@data-table-filters/data-table-remote`            | Headless table that renders from an API endpoint's manifest                                              |
+| `data-table-proxy`             | `@data-table-filters/data-table-proxy`             | Same-origin route that adds an upstream API key server-side                                              |
+| `data-table-chart`             | `@data-table-filters/data-table-chart`             | Timeline chart over the table: stacked buckets per level, drag to zoom the time filter                   |
+| `data-table-example-infinite`  | `@data-table-filters/data-table-example-infinite`  | Ready-to-run `/example` route: schema, mock API, infinite table with URL state                           |
+| `data-table-live`              | `@data-table-filters/data-table-live`              | Live mode: a toolbar button that polls for new rows, and the marker row                                  |
+| `data-table-example-tinybird`  | `@data-table-filters/data-table-example-tinybird`  | Ready-to-run `/example/logs` log viewer on Tinybird, with live mode and the timeline chart               |
+| `data-table-example-postgres`  | `@data-table-filters/data-table-example-postgres`  | Ready-to-run `/example/postgres` log viewer on Postgres (Drizzle), with live mode and the timeline chart |
 
 > Looking to add natural language filtering? The `data-table-filter-command-ai` block translates queries like _"5xx errors last 24h"_ into structured filters using any LLM. See [AI Filters](/docs/ai-filters) for setup.
 

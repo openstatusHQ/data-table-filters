@@ -777,7 +777,7 @@
       "name": "data-table-filter-command-ai",
       "type": "registry:block",
       "title": "Data Table AI Filter Command Palette",
-      "description": "AI-powered command palette that translates natural language queries into structured table filters. Provider-agnostic — works with any LLM via Vercel AI SDK.",
+      "description": "AI-powered command palette that translates natural language queries into structured table filters. Provider-agnostic \u2014 works with any LLM via Vercel AI SDK.",
       "files": [
         {
           "path": "src/components/data-table/data-table-filter-command-ai/index.tsx",
@@ -1174,7 +1174,7 @@
           "target": "app/example/api/route.ts"
         }
       ],
-      "docs": "Start the dev server and open http://localhost:3000/example. The example lives in app/example — edit table-schema.ts to change the columns, or delete the folder once you have your own table."
+      "docs": "Start the dev server and open http://localhost:3000/example. The example lives in app/example \u2014 edit table-schema.ts to change the columns, or delete the folder once you have your own table."
     },
     {
       "name": "data-table-example-tinybird",
@@ -1229,6 +1229,67 @@
         }
       ],
       "docs": "Start Tinybird Local and deploy the datasource: tb local start, then tb deploy from the tinybird folder. Load rows with npx tsx app/example/logs/seed.ts --follow (it keeps appending one a second for live mode), start the dev server and open http://localhost:3000/example/logs. For Tinybird Cloud, set TINYBIRD_URL and TINYBIRD_TOKEN. See https://data-table.openstatus.dev/docs/tinybird"
+    },
+    {
+      "name": "data-table-example-postgres",
+      "type": "registry:block",
+      "title": "Example: log viewer on Postgres",
+      "description": "A log viewer at /example/postgres reading from Postgres through Drizzle: the example table with live mode and the timeline chart, a route built on the Drizzle handler, the table definition, and a seed script that creates the table and can keep inserting rows for live mode. Installs the infinite example alongside, whose schema and rows it shares.",
+      "dependencies": ["drizzle-orm@^0.45.2", "pg@^8.20.0"],
+      "devDependencies": ["@types/pg@^8.18.0"],
+      "registryDependencies": [
+        "https://data-table.openstatus.dev/r/data-table-example-infinite.json",
+        "https://data-table.openstatus.dev/r/data-table-drizzle.json",
+        "https://data-table.openstatus.dev/r/data-table-live.json"
+      ],
+      "files": [
+        {
+          "path": "src/examples/infinite/postgres/page.tsx",
+          "type": "registry:page",
+          "target": "app/example/postgres/page.tsx"
+        },
+        {
+          "path": "src/examples/infinite/postgres/client.tsx",
+          "type": "registry:file",
+          "target": "app/example/postgres/client.tsx"
+        },
+        {
+          "path": "src/examples/infinite/postgres/schema.ts",
+          "type": "registry:file",
+          "target": "app/example/postgres/schema.ts"
+        },
+        {
+          "path": "src/examples/infinite/postgres/query-options.ts",
+          "type": "registry:file",
+          "target": "app/example/postgres/query-options.ts"
+        },
+        {
+          "path": "src/examples/infinite/postgres/logs-table.ts",
+          "type": "registry:file",
+          "target": "app/example/postgres/logs-table.ts"
+        },
+        {
+          "path": "src/examples/infinite/postgres/handler.ts",
+          "type": "registry:file",
+          "target": "app/example/postgres/handler.ts"
+        },
+        {
+          "path": "src/examples/infinite/postgres/db.ts",
+          "type": "registry:file",
+          "target": "app/example/postgres/db.ts"
+        },
+        {
+          "path": "src/examples/infinite/postgres/seed.ts",
+          "type": "registry:file",
+          "target": "app/example/postgres/seed.ts"
+        },
+        {
+          "path": "src/examples/infinite/postgres/api/route.ts",
+          "type": "registry:page",
+          "target": "app/example/postgres/api/route.ts"
+        }
+      ],
+      "docs": "Set DATABASE_URL to a Postgres connection string. Create the table and load rows with npx tsx app/example/postgres/seed.ts --follow (it keeps inserting one a second for live mode), start the dev server and open http://localhost:3000/example/postgres. See https://data-table.openstatus.dev/docs/examples#log-viewer-on-postgres"
     }
   ]
 }

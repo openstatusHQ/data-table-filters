@@ -14,6 +14,8 @@ faq:
 
 A step-by-step guide to wiring up the data table with [Drizzle ORM](https://orm.drizzle.team) and PostgreSQL. See the [live example](/drizzle) and the [Database](/docs/data-layer) page for the concepts behind the implementation.
 
+To see it running first, the [Postgres log viewer example](/docs/examples#log-viewer-on-postgres) installs a route on this handler, a table definition and a seed script in one command.
+
 ### File Checklist
 
 Every file you need to create:
@@ -207,7 +209,8 @@ const handler = createDrizzleHandler({
   filters: defineFilters(tableSchema.definition), // declared filter semantics
   columnMapping,
   cursorColumn: "date",
-  defaultSize: 40,
+  defaultSize: 40, // when the URL asks for no size, or one that is not a positive integer
+  maxSize: 500, // the largest page a request can ask for (the default)
 });
 
 export async function GET(req: NextRequest): Promise<Response> {

@@ -122,6 +122,8 @@ export const BLOCK_GUIDANCE: Record<string, string> = {
     "New rows keep arriving (logs, events) and the table should follow them: a Live button that polls fetchPreviousPage for rows newer than the newest loaded, dims the rows from before the switch behind a marker row, and turns itself off when the user filters the time column or sorts. The endpoint must answer direction=prev with the rows after a cursor; the Drizzle and Tinybird handlers do.",
   "data-table-example-tinybird":
     "You want a log viewer running on Tinybird before wiring your own logs. Ships /example/logs (live mode, timeline chart, facets, row sheet) on the Tinybird handler, the logs datasource for tb deploy, and a seed script that can keep appending rows. Installs the infinite example alongside, whose schema it shares.",
+  "data-table-example-postgres":
+    "You want a log viewer running on Postgres before wiring your own table. Ships /example/postgres (live mode, timeline chart, facets, row sheet) on the Drizzle handler, the example_logs table definition, and a seed script that creates the table and can keep inserting rows. Needs DATABASE_URL. Installs the infinite example alongside, whose schema it shares.",
   "data-table-query":
     "The table fetches pages from an API endpoint — React Query infinite-query wiring with SuperJSON and facet merging.",
   "data-table-filter-command-ai":
@@ -194,6 +196,15 @@ export const RECIPES: Recipe[] = [
     blocks: ["data-table", "data-table-example-tinybird"],
     notes:
       "Installs app/example/logs on top of the infinite example, the Tinybird handler, live mode, and tinybird/datasources/logs.datasource. Run tb local start, then tb deploy from the tinybird folder (cd tinybird && tb deploy), load rows with npx tsx app/example/logs/seed.ts --follow, then open /example/logs. Point columnMapping in app/example/logs/api/route.ts at your own datasource when the logs are yours.",
+  },
+  {
+    id: "log-viewer-postgres",
+    docs: ["examples", "drizzle-orm", "table-schema"],
+    title: "Log viewer on Postgres (live mode, timeline chart)",
+    when: "Logs or events live in Postgres, and the table should follow new rows as they arrive.",
+    blocks: ["data-table", "data-table-example-postgres"],
+    notes:
+      "Installs app/example/postgres on top of the infinite example, the Drizzle handler, live mode, and the example_logs table definition. Set DATABASE_URL, create the table and load rows with npx tsx app/example/postgres/seed.ts --follow, then open /example/postgres. Point logs-table.ts and columnMapping at your own table when the logs are yours.",
   },
   {
     id: "client-side-table",
