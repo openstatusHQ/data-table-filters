@@ -24,5 +24,6 @@
       "type": "registry:lib"
     }
   ],
+  "docs": "Add the filter slice to your store: ...createFilterSlice(schema.definition, \"my-table\", set, get) from @/lib/store/adapters/zustand/slice. Then const adapter = useZustandAdapter(useAppStore, schema.definition, { id: \"my-table\" }) from @/lib/store/adapters/zustand, passed to <DataTableStoreProvider adapter={adapter}>. See https://data-table.openstatus.dev/docs/state-management",
   "type": "registry:block"
 }

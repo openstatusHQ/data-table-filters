@@ -39,6 +39,7 @@ import * as React from "react";
 import {
   EXAMPLES,
   headlessHref,
+  manifestErrorHint,
   tableIdFor,
   timeColumnKey,
   withoutQuery,
@@ -101,11 +102,7 @@ function RemoteClient({
         input={input}
         title="The manifest could not be loaded"
         detail={query.error.message}
-        hint={
-          externalHost
-            ? `The request is made from your browser, so ${externalHost} has to allow this origin with CORS headers.`
-            : undefined
-        }
+        hint={manifestErrorHint(query.error, externalHost)}
       />
     );
   }

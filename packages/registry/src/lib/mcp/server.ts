@@ -5,10 +5,20 @@ import { z } from "zod";
 import { deserializeFilters } from "./deserialize";
 import { schemaToZod } from "./schema-to-zod";
 import type { TableMCPConfig } from "./types";
+import {
+  buildViewUrl,
+  filtersToToolInput,
+  mergeViewFilters,
+  parseViewUrlOption,
+  VIEW_DESCRIPTION,
+  VIEW_PARAM_DESCRIPTION,
+  ViewLinkError,
+} from "./view";
 
 function createServer<T extends SchemaDefinition, R = Record<string, unknown>>(
   config: TableMCPConfig<T, R>,
   filtersSchema: z.ZodObject<z.ZodRawShape>,
+  viewBase: URL | undefined,
 ) {
   const server = new McpServer({
     name: config.name ?? "data-table",
@@ -17,13 +27,29 @@ function createServer<T extends SchemaDefinition, R = Record<string, unknown>>(
 
   server.tool(
     "query_table",
-    config.description,
+    viewBase ? `${config.description} ${VIEW_DESCRIPTION}` : config.description,
     {
       filters: filtersSchema.optional(),
       format: z.enum(["json", "metadata"]).default("json"),
+      // Only offered when there is a page to link to.
+      ...(viewBase
+        ? { view: z.string().optional().describe(VIEW_PARAM_DESCRIPTION) }
+        : {}),
     },
-    async ({ filters: rawFilters, format }) => {
+    async (args) => {
+      const { format } = args;
+      const view = "view" in args ? args.view : undefined;
       try {
+        const rawFilters =
+          viewBase && view !== undefined
+            ? mergeViewFilters(
+                view,
+                args.filters,
+                viewBase,
+                config.schema,
+                filtersSchema,
+              )
+            : args.filters;
         const filters = rawFilters
           ? deserializeFilters(config.schema, rawFilters)
           : {};
@@ -32,10 +58,19 @@ function createServer<T extends SchemaDefinition, R = Record<string, unknown>>(
           filters: filters as Parameters<typeof config.getData>[0]["filters"],
         });
 
+        const shared = viewBase
+          ? {
+              viewUrl: buildViewUrl(viewBase, config.schema, filters),
+              // What the link held, so the agent knows what it just ran.
+              ...(view !== undefined
+                ? { filters: filtersToToolInput(config.schema, filters) }
+                : {}),
+            }
+          : {};
         const output =
           format === "metadata"
-            ? { total: result.total, facets: result.facets ?? {} }
-            : { rows: result.rows, total: result.total };
+            ? { total: result.total, facets: result.facets ?? {}, ...shared }
+            : { rows: result.rows, total: result.total, ...shared };
 
         return {
           content: [{ type: "text" as const, text: JSON.stringify(output) }],
@@ -45,7 +80,10 @@ function createServer<T extends SchemaDefinition, R = Record<string, unknown>>(
           content: [
             {
               type: "text" as const,
-              text: `getData failed: ${e instanceof Error ? e.message : String(e)}`,
+              text:
+                e instanceof ViewLinkError
+                  ? e.message
+                  : `getData failed: ${e instanceof Error ? e.message : String(e)}`,
             },
           ],
           isError: true,
@@ -62,9 +100,16 @@ export function createTableMCPHandler<
   R = Record<string, unknown>,
 >(config: TableMCPConfig<T, R>) {
   const filtersSchema = schemaToZod(config.schema);
+  // Checked here so a bad option fails at startup, not on the first call.
+  const viewBase =
+    config.viewUrl !== undefined
+      ? parseViewUrlOption(config.viewUrl)
+      : undefined;
 
   return function handler(request: Request): Promise<Response> {
-    return serveStateless(request, () => createServer(config, filtersSchema));
+    return serveStateless(request, () =>
+      createServer(config, filtersSchema, viewBase),
+    );
   };
 }
 

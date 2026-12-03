@@ -111,6 +111,13 @@ into your project.
 **Everything else** — [`AGENTS.md`](https://github.com/openstatushq/data-table-filters/blob/main/AGENTS.md)
 in the repository root covers both using the library and contributing to it.
 
+**Nothing to set up** — the blocks carry their own instructions. After
+`shadcn add`, each block prints its wiring step (what to render, which route
+to add, what fails silently if skipped) in the CLI output the agent just read,
+and the core block installs a short `AGENTS.md` next to the components
+(`components/data-table/AGENTS.md`) with the pitfalls and the links above, so
+a later session that opens those files finds them.
+
 Then describe what you want:
 
 > Add a filterable table for my `logs` Postgres table with server-side filtering
@@ -175,4 +182,6 @@ once and everything else is derived from it.
 The docs above are for agents that _build_ the table. The
 [`data-table-mcp`](/docs/mcp) block is for agents that _query_ it: it turns the
 same schema into an MCP endpoint, so an agent can filter and page through your
-data with typed parameters.
+data with typed parameters. Set `viewUrl` and every result links to the page
+that shows the same filtered view, and the agent can read a link a person
+shares back into filters: see [shared views](/docs/mcp#shared-views).

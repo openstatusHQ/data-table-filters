@@ -722,4 +722,113 @@ describe("createTableMCPHandlerFromManifest", () => {
       );
     });
   });
+
+  describe("shared views", () => {
+    const VIEW_URL = "https://app.example.com/orders";
+
+    it("offers no view parameter or link without a viewUrl", async () => {
+      const { handler } = setup();
+      const [tool] = await listTools(handler);
+      expect(tool.inputSchema.properties.view).toBeUndefined();
+      expect(tool.description).not.toContain("viewUrl");
+      const { body } = await query(handler, { filters: { host: "x" } });
+      expect(JSON.parse(body.result.content[0].text).viewUrl).toBeUndefined();
+    });
+
+    it("describes the view parameter when a viewUrl is set", async () => {
+      const { handler } = setup(undefined, { viewUrl: VIEW_URL });
+      const [tool] = await listTools(handler);
+      expect(tool.inputSchema.properties.view.type).toBe("string");
+      expect(tool.description).toContain("viewUrl");
+    });
+
+    it("returns a link to the view it queried, without paging or defaults", async () => {
+      const manifest = {
+        ...manifestWith(FULL),
+        defaults: { sort: { id: "date", desc: true }, size: 25 },
+      };
+      const { handler, fetchMock } = setup({ manifest }, { viewUrl: VIEW_URL });
+      const { body } = await query(handler, {
+        filters: { level: ["error"], latency: [100, 500], size: 5 },
+      });
+      const output = JSON.parse(body.result.content[0].text);
+      expect(output.viewUrl).toBe(`${VIEW_URL}?level=error&latency=100-500`);
+      expect(output.filters).toBeUndefined();
+      // The upstream request still carries the paging and the default sort.
+      const sent = dataCall(fetchMock).searchParams;
+      expect(sent.get("size")).toBe("5");
+      expect(sent.get("sort")).toBe("date.desc");
+    });
+
+    it("includes the link in metadata results too", async () => {
+      const { handler } = setup(undefined, { viewUrl: VIEW_URL });
+      const { body } = await query(handler, {
+        filters: { host: "x" },
+        format: "metadata",
+      });
+      expect(JSON.parse(body.result.content[0].text).viewUrl).toBe(
+        `${VIEW_URL}?host=x`,
+      );
+    });
+
+    it("queries what a shared link shows and reports its filters", async () => {
+      const { handler, fetchMock } = setup(undefined, { viewUrl: VIEW_URL });
+      const { body } = await query(handler, {
+        view: `${VIEW_URL}?level=error,warn&date=1700000000000-1700003600000&sort=latency.desc`,
+      });
+      const sent = dataCall(fetchMock).searchParams;
+      expect(sent.get("level")).toBe("error,warn");
+      expect(sent.get("date")).toBe("1700000000000-1700003600000");
+      expect(sent.get("sort")).toBe("latency.desc");
+      const output = JSON.parse(body.result.content[0].text);
+      expect(output.filters).toEqual({
+        level: ["error", "warn"],
+        date: [1700000000000, 1700003600000],
+        sort: { id: "latency", desc: true },
+      });
+    });
+
+    it("lets explicit filters override the link", async () => {
+      const { handler, fetchMock } = setup(undefined, { viewUrl: VIEW_URL });
+      await query(handler, {
+        view: "?level=error&host=a",
+        filters: { host: "b" },
+      });
+      const sent = dataCall(fetchMock).searchParams;
+      expect(sent.get("level")).toBe("error");
+      expect(sent.get("host")).toBe("b");
+    });
+
+    it("refuses a link that sorts by a column the tool cannot sort", async () => {
+      const { handler, fetchMock } = setup(undefined, { viewUrl: VIEW_URL });
+      const { body } = await query(handler, { view: "?sort=host.desc" });
+      expect(body.result.isError).toBe(true);
+      expect(body.result.content[0].text).toContain("do not fit this table");
+      expect(
+        fetchMock.mock.calls.filter(
+          ([input]) => !String(input).startsWith(MANIFEST_URL),
+        ),
+      ).toHaveLength(0);
+    });
+
+    it("answers a link to another page with an error, without querying", async () => {
+      const { handler, fetchMock } = setup(undefined, { viewUrl: VIEW_URL });
+      const { body } = await query(handler, {
+        view: "https://elsewhere.example.com/orders?host=x",
+      });
+      expect(body.result.isError).toBe(true);
+      expect(body.result.content[0].text).toContain("not a view of this table");
+      expect(
+        fetchMock.mock.calls.filter(
+          ([input]) => !String(input).startsWith(MANIFEST_URL),
+        ),
+      ).toHaveLength(0);
+    });
+
+    it("rejects a relative viewUrl when the handler is created", () => {
+      expect(() => setup(undefined, { viewUrl: "/orders" })).toThrow(
+        /absolute URL/,
+      );
+    });
+  });
 });

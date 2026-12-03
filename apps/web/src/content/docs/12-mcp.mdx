@@ -262,27 +262,30 @@ cached.
 | `authorize`     | `(request) => boolean \| Response \| Promise<boolean \| Response>` | —                               | Runs first; `false` → 401, a `Response` is returned as-is. **Without it the route is open** |
 | `description`   | `string`                                                           | —                               | Prepended to the generated tool description                                                 |
 | `name`          | `string`                                                           | `"data-table"`                  | MCP server name in `serverInfo`                                                             |
+| `viewUrl`       | `string`                                                           | —                               | Absolute URL of the page that shows this table. Enables [shared views](#shared-views)       |
 | `manifestTtlMs` | `number`                                                           | `300000`                        | How long the parsed manifest is cached                                                      |
 | `onWarning`     | `(message: string) => void`                                        | —                               | Called with anything the parser dropped                                                     |
 | `fetch`         | `typeof fetch`                                                     | global `fetch`                  | Swappable `fetch`                                                                           |
 
 ## Config
 
-| Option        | Type                     | Default        | Description                              |
-| ------------- | ------------------------ | -------------- | ---------------------------------------- |
-| `schema`      | `SchemaDefinition`       | —              | BYOS field definitions for filter params |
-| `description` | `string`                 | —              | Tool description (shown to agents)       |
-| `getData`     | `(opts) => Promise<...>` | —              | Data source function                     |
-| `name`        | `string`                 | `"data-table"` | MCP server name in `serverInfo`          |
+| Option        | Type                     | Default        | Description                                                                           |
+| ------------- | ------------------------ | -------------- | ------------------------------------------------------------------------------------- |
+| `schema`      | `SchemaDefinition`       | —              | BYOS field definitions for filter params                                              |
+| `description` | `string`                 | —              | Tool description (shown to agents)                                                    |
+| `getData`     | `(opts) => Promise<...>` | —              | Data source function                                                                  |
+| `name`        | `string`                 | `"data-table"` | MCP server name in `serverInfo`                                                       |
+| `viewUrl`     | `string`                 | —              | Absolute URL of the page that shows this table. Enables [shared views](#shared-views) |
 
 ## The `query_table` Tool
 
 The handler registers a single MCP tool with these parameters:
 
-| Parameter | Type                   | Default  | Description                     |
-| --------- | ---------------------- | -------- | ------------------------------- |
-| `filters` | object (optional)      | `{}`     | Auto-generated from your schema |
-| `format`  | `"json" \| "metadata"` | `"json"` | Output format                   |
+| Parameter | Type                   | Default  | Description                      |
+| --------- | ---------------------- | -------- | -------------------------------- |
+| `filters` | object (optional)      | `{}`     | Auto-generated from your schema  |
+| `format`  | `"json" \| "metadata"` | `"json"` | Output format                    |
+| `view`    | string (optional)      | —        | A view link. Only with `viewUrl` |
 
 ### Pagination & Sorting
 
@@ -329,6 +332,49 @@ Your BYOS field types are automatically converted to typed tool parameters:
 | `field.array(field.stringLiteral(...))` | `array of enum` (optional)   |
 
 Timestamp fields accept Unix milliseconds over the wire and are deserialized to `Date` objects before reaching your `getData` function.
+
+## Shared views
+
+An agent that answers "there were 42 errors in Frankfurt" should be able to
+hand over the table that shows them, and a person who is looking at a filtered
+table should be able to ask about exactly that. Set `viewUrl` to the page in
+your app that renders the table, and both work:
+
+```ts
+const handler = createTableMCPHandler({
+  // ...
+  viewUrl: "https://app.example.com/logs",
+});
+```
+
+- **Every result carries a `viewUrl`.** It is your page's URL with the
+  call's filters and sort in the query string, so opening it shows the view
+  the agent queried. Paging (`cursor`, `size`, `direction`) is left out.
+- **The tool takes a `view` link back.** Pass a link someone shares, or just
+  its query string (`?level=error`). The link's filters and sort are applied,
+  anything in `filters` overrides them per column, and the result echoes the
+  filters that were read so the agent knows what it ran.
+
+```json
+{
+  "rows": [...],
+  "total": 42,
+  "viewUrl": "https://app.example.com/logs?level=error&regions=fra"
+}
+```
+
+This relies on the page keeping its filter state in the URL, which the
+[nuqs adapter](/docs/state-management) does, using the same encoding as the
+tool. A few rules keep it predictable:
+
+- `viewUrl` must be absolute (`https://…`); a relative path throws when the
+  handler is created, since a person could not open it from a chat.
+- A link is only parsed, never fetched. A full link has to point at the
+  configured page, and match any query parameter `viewUrl` itself carries, or
+  the call fails with "That link is not a view of this table".
+- A link cannot ask for more than a call could: its filters are checked
+  against the tool's own input schema.
+- Without `viewUrl` there is no `view` parameter and no link in the results.
 
 ## Connecting Clients
 

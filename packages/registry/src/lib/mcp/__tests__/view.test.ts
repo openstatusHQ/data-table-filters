@@ -1,0 +1,242 @@
+import { createSchema, field } from "@dtf/registry/lib/store/schema";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { schemaToZod } from "../schema-to-zod";
+import {
+  buildViewUrl,
+  filtersToToolInput,
+  mergeViewFilters,
+  parseViewLink,
+  parseViewUrlOption,
+  ViewLinkError,
+} from "../view";
+
+const LEVELS = ["error", "warn", "info"] as const;
+
+const schema = createSchema({
+  level: field.array(field.stringLiteral(LEVELS)),
+  host: field.string(),
+  latency: field.array(field.number()).delimiter("-"),
+  date: field.array(field.timestamp()).delimiter("-"),
+  sort: field.sort(),
+  size: field.number(),
+  cursor: field.string(),
+  direction: field.string(),
+}).definition;
+
+const base = parseViewUrlOption("https://app.example.com/logs");
+
+describe("parseViewUrlOption", () => {
+  it("accepts an absolute http(s) URL", () => {
+    expect(parseViewUrlOption("https://app.example.com/logs").href).toBe(
+      "https://app.example.com/logs",
+    );
+    expect(parseViewUrlOption("http://localhost:3000/logs").port).toBe("3000");
+  });
+
+  it("rejects a relative path, which a person could not open", () => {
+    expect(() => parseViewUrlOption("/logs")).toThrow(/absolute URL/);
+  });
+
+  it("rejects other schemes", () => {
+    expect(() => parseViewUrlOption("javascript:alert(1)")).toThrow(
+      /http\(s\)/,
+    );
+  });
+});
+
+describe("buildViewUrl", () => {
+  it("is the bare page when nothing is filtered", () => {
+    expect(buildViewUrl(base, schema, {})).toBe("https://app.example.com/logs");
+  });
+
+  it("serializes filters and sort the way the page's URL state does", () => {
+    const url = new URL(
+      buildViewUrl(base, schema, {
+        level: ["error", "warn"],
+        host: "api.example.com",
+        latency: [100, 500],
+        date: [new Date(1700000000000), new Date(1700003600000)],
+        sort: { id: "latency", desc: true },
+      }),
+    );
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      level: "error,warn",
+      host: "api.example.com",
+      latency: "100-500",
+      date: "1700000000000-1700003600000",
+      sort: "latency.desc",
+    });
+  });
+
+  it("leaves paging out: it is not part of what a person looks at", () => {
+    const url = new URL(
+      buildViewUrl(base, schema, {
+        host: "x",
+        size: 10,
+        cursor: "abc",
+        direction: "next",
+      }),
+    );
+    expect([...url.searchParams.keys()]).toEqual(["host"]);
+  });
+
+  it("keeps the page's own parameters", () => {
+    const withTable = parseViewUrlOption(
+      "https://app.example.com/tables?manifest=%2Fapi%2Flogs%2Fschema",
+    );
+    const url = new URL(buildViewUrl(withTable, schema, { host: "x" }));
+    expect(url.searchParams.get("manifest")).toBe("/api/logs/schema");
+    expect(url.searchParams.get("host")).toBe("x");
+  });
+
+  it("does not change the configured URL", () => {
+    buildViewUrl(base, schema, { host: "x" });
+    expect(base.search).toBe("");
+  });
+});
+
+describe("parseViewLink", () => {
+  it("round-trips what buildViewUrl wrote", () => {
+    const filters = {
+      level: ["error"],
+      host: "api.example.com",
+      latency: [100, 500],
+      date: [new Date(1700000000000), new Date(1700003600000)],
+      sort: { id: "date", desc: false },
+    };
+    expect(
+      parseViewLink(buildViewUrl(base, schema, filters), base, schema),
+    ).toEqual(filters);
+  });
+
+  it("accepts a bare query string", () => {
+    expect(parseViewLink("?level=error,info", base, schema)).toEqual({
+      level: ["error", "info"],
+    });
+  });
+
+  it("tolerates a trailing slash and surrounding whitespace", () => {
+    expect(
+      parseViewLink("  https://app.example.com/logs/?host=x \n", base, schema),
+    ).toEqual({ host: "x" });
+  });
+
+  it("ignores paging and parameters that are not filters", () => {
+    expect(
+      parseViewLink(
+        "https://app.example.com/logs?host=x&size=5&cursor=9&uuid=row-1",
+        base,
+        schema,
+      ),
+    ).toEqual({ host: "x" });
+  });
+
+  it("drops values the schema cannot parse", () => {
+    expect(
+      parseViewLink("?level=nope&latency=abc&host=x", base, schema),
+    ).toEqual({ level: [], latency: [], host: "x" });
+  });
+
+  it("rejects a link to another page or another origin", () => {
+    for (const link of [
+      "https://app.example.com/orders?host=x",
+      "https://evil.example.com/logs?host=x",
+      "http://app.example.com/logs?host=x",
+    ]) {
+      expect(() => parseViewLink(link, base, schema)).toThrow(ViewLinkError);
+    }
+  });
+
+  it("rejects a link that picks a different table on the same page", () => {
+    const withTable = parseViewUrlOption(
+      "https://app.example.com/tables?manifest=logs",
+    );
+    expect(() =>
+      parseViewLink(
+        "https://app.example.com/tables?manifest=orders&host=x",
+        withTable,
+        schema,
+      ),
+    ).toThrow(/not a view of this table/);
+    expect(
+      parseViewLink(
+        "https://app.example.com/tables?manifest=logs&host=x",
+        withTable,
+        schema,
+      ),
+    ).toEqual({ host: "x" });
+  });
+
+  it("rejects empty, oversized and non-URL input", () => {
+    expect(() => parseViewLink("  ", base, schema)).toThrow(/empty/);
+    expect(() =>
+      parseViewLink(`?host=${"a".repeat(5000)}`, base, schema),
+    ).toThrow(/too long/);
+    expect(() => parseViewLink("logs with errors", base, schema)).toThrow(
+      /not a URL/,
+    );
+  });
+});
+
+describe("filtersToToolInput", () => {
+  it("turns dates into Unix ms and leaves the rest alone", () => {
+    expect(
+      filtersToToolInput(schema, {
+        level: ["error"],
+        latency: [1, 2],
+        date: [new Date(1700000000000), new Date(1700003600000)],
+        sort: { id: "date", desc: true },
+      }),
+    ).toEqual({
+      level: ["error"],
+      latency: [1, 2],
+      date: [1700000000000, 1700003600000],
+      sort: { id: "date", desc: true },
+    });
+  });
+
+  it("omits paging, empty values and unknown keys", () => {
+    expect(
+      filtersToToolInput(schema, {
+        level: [],
+        host: null,
+        size: 10,
+        cursor: "x",
+        unknown: 1,
+      }),
+    ).toEqual({});
+  });
+});
+
+describe("mergeViewFilters", () => {
+  const zod = schemaToZod(schema);
+
+  it("lays explicit filters over the link's", () => {
+    expect(
+      mergeViewFilters(
+        "?level=error&host=a",
+        { host: "b", size: 5 },
+        base,
+        schema,
+        zod,
+      ),
+    ).toEqual({ level: ["error"], host: "b", size: 5 });
+  });
+
+  it("uses the link alone when no filters are passed", () => {
+    expect(mergeViewFilters("?host=a", undefined, base, schema, zod)).toEqual({
+      host: "a",
+    });
+  });
+
+  it("refuses a link whose filters the tool itself would not accept", () => {
+    // The tool only sorts by `latency`; the link asks for another column.
+    const strict = zod.extend({
+      sort: z.object({ id: z.enum(["latency"]), desc: z.boolean() }).optional(),
+    });
+    expect(() =>
+      mergeViewFilters("?sort=host.desc", undefined, base, schema, strict),
+    ).toThrow(ViewLinkError);
+  });
+});

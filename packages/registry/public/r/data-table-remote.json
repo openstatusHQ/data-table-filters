@@ -26,5 +26,6 @@
       "type": "registry:component"
     }
   ],
+  "docs": "Serve a manifest from the endpoint that owns the data (createTableManifest + createTableManifestHandler from @/lib/table-schema, or any server that follows the published schema), then render <DataTableRemote manifestEndpoint=\"/api/logs/schema\" />. It keeps filter state in the URL, so it needs <NuqsAdapter> in the root layout and a <Suspense> boundary. Declare only the capabilities the endpoint implements. See https://data-table.openstatus.dev/docs/headless",
   "type": "registry:block"
 }

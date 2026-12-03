@@ -106,5 +106,6 @@
       "type": "registry:hook"
     }
   ],
+  "docs": "Return a renderer from a column's cell, e.g. DataTableCellBadge from @/components/data-table/data-table-cell. With the schema block, col.*().display(\"badge\") picks the renderer for you. See https://data-table.openstatus.dev/docs/ui-components",
   "type": "registry:block"
 }

@@ -243,4 +243,125 @@ describe("createTableMCPHandler", () => {
       );
     });
   });
+
+  describe("shared views", () => {
+    const VIEW_URL = "https://app.example.com/logs";
+
+    function viewHandler() {
+      return createTableMCPHandler({
+        schema: schema.definition,
+        description: "Test table",
+        getData: mockGetData,
+        viewUrl: VIEW_URL,
+      });
+    }
+
+    async function queryTable(
+      handler: ReturnType<typeof viewHandler>,
+      args: Record<string, unknown>,
+    ) {
+      const body = await callHandler(handler, "tools/call", {
+        name: "query_table",
+        arguments: args,
+      });
+      return body.result;
+    }
+
+    it("offers no view parameter or link without a viewUrl", async () => {
+      const handler = createHandler();
+      const list = await callHandler(handler, "tools/list");
+      const tool = list.result.tools[0];
+      expect(tool.inputSchema.properties.view).toBeUndefined();
+      expect(tool.description).toBe("Test table");
+
+      const result = await queryTable(handler, { filters: { host: "x" } });
+      expect(JSON.parse(result.content[0].text).viewUrl).toBeUndefined();
+    });
+
+    it("describes the view parameter when a viewUrl is set", async () => {
+      const list = await callHandler(viewHandler(), "tools/list");
+      const tool = list.result.tools[0];
+      expect(tool.inputSchema.properties.view.type).toBe("string");
+      expect(tool.description).toContain("viewUrl");
+    });
+
+    it("returns a link to the exact view it queried", async () => {
+      const result = await queryTable(viewHandler(), {
+        filters: {
+          level: ["error"],
+          latency: [100, 500],
+          date: [1700000000000, 1700003600000],
+        },
+      });
+      const output = JSON.parse(result.content[0].text);
+      expect(output.viewUrl).toBe(
+        `${VIEW_URL}?level=error&latency=100-500&date=1700000000000-1700003600000`,
+      );
+      // Only echoed when the filters came from a link.
+      expect(output.filters).toBeUndefined();
+    });
+
+    it("includes the link in metadata results too", async () => {
+      const result = await queryTable(viewHandler(), {
+        filters: { host: "x" },
+        format: "metadata",
+      });
+      expect(JSON.parse(result.content[0].text).viewUrl).toBe(
+        `${VIEW_URL}?host=x`,
+      );
+    });
+
+    it("queries what a shared link shows and reports its filters", async () => {
+      mockGetData.mockClear();
+      const result = await queryTable(viewHandler(), {
+        view: `${VIEW_URL}?level=error,warn&date=1700000000000-1700003600000`,
+      });
+      expect(mockGetData).toHaveBeenCalledWith({
+        filters: {
+          level: ["error", "warn"],
+          date: [new Date(1700000000000), new Date(1700003600000)],
+        },
+      });
+      const output = JSON.parse(result.content[0].text);
+      expect(output.filters).toEqual({
+        level: ["error", "warn"],
+        date: [1700000000000, 1700003600000],
+      });
+      expect(output.viewUrl).toBe(
+        `${VIEW_URL}?level=error%2Cwarn&date=1700000000000-1700003600000`,
+      );
+    });
+
+    it("lets explicit filters override the link", async () => {
+      mockGetData.mockClear();
+      await queryTable(viewHandler(), {
+        view: "?level=error&host=a",
+        filters: { host: "b" },
+      });
+      expect(mockGetData).toHaveBeenCalledWith({
+        filters: { level: ["error"], host: "b" },
+      });
+    });
+
+    it("answers a link to another page with an error, without querying", async () => {
+      mockGetData.mockClear();
+      const result = await queryTable(viewHandler(), {
+        view: "https://elsewhere.example.com/logs?host=x",
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("not a view of this table");
+      expect(mockGetData).not.toHaveBeenCalled();
+    });
+
+    it("rejects a relative viewUrl when the handler is created", () => {
+      expect(() =>
+        createTableMCPHandler({
+          schema: schema.definition,
+          description: "Test",
+          getData: mockGetData,
+          viewUrl: "/logs",
+        }),
+      ).toThrow(/absolute URL/);
+    });
+  });
 });

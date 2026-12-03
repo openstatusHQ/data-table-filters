@@ -1,4 +1,7 @@
-import type { TableManifest } from "@dtf/registry/lib/table-schema";
+import {
+  TableManifestAuthError,
+  type TableManifest,
+} from "@dtf/registry/lib/table-schema";
 
 /**
  * The query parameter that names the manifest.
@@ -154,4 +157,23 @@ export function timeColumnKey(
     if (key && timestamps.includes(key)) return key;
   }
   return timestamps[0];
+}
+
+/**
+ * What to suggest under a manifest that failed to load.
+ *
+ * A 401 or 403 is an answer from the endpoint, so the request got through and
+ * CORS is not the problem: the page simply has no credentials to send. Any
+ * other failure against another host is most often a missing CORS header.
+ */
+export function manifestErrorHint(
+  error: unknown,
+  externalHost: string | null,
+): string | undefined {
+  if (error instanceof TableManifestAuthError) {
+    return "This page sends no credentials. Serve the table through the data-table-proxy block, which adds the key on the server.";
+  }
+  return externalHost
+    ? `The request is made from your browser, so ${externalHost} has to allow this origin with CORS headers.`
+    : undefined;
 }

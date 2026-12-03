@@ -30,6 +30,15 @@ import { deserializeFilters } from "./deserialize";
 import { schemaToZod } from "./schema-to-zod";
 import { methodNotAllowed, serveStateless } from "./server";
 import type { TableMCPManifestConfig } from "./types";
+import {
+  buildViewUrl,
+  filtersToToolInput,
+  mergeViewFilters,
+  parseViewUrlOption,
+  VIEW_DESCRIPTION,
+  VIEW_PARAM_DESCRIPTION,
+  ViewLinkError,
+} from "./view";
 
 /**
  * An MCP endpoint for a table described by a manifest URL.
@@ -152,6 +161,7 @@ export type ManifestTool = {
 export function deriveManifestTool(
   manifest: TableManifest,
   description?: string,
+  options: { sharedViews?: boolean } = {},
 ): ManifestTool {
   const definition = deserializeSchema(withoutReservedFilters(manifest.schema));
   const filterSchema = generateFilterSchema(definition, {
@@ -207,6 +217,7 @@ export function deriveManifestTool(
     capabilities.facets
       ? 'Use format "metadata" for per-column facet counts.'
       : "",
+    options.sharedViews ? VIEW_DESCRIPTION : "",
   ];
 
   return {
@@ -245,6 +256,11 @@ export function createTableMCPHandlerFromManifest(
   const doFetch = config.fetch ?? fetch;
   const ttl = config.manifestTtlMs ?? DEFAULT_MANIFEST_TTL_MS;
   const dataUrl = config.dataUrl ?? defaultDataUrl(config.manifestUrl);
+  // Checked here so a bad option fails at startup, not on the first call.
+  const viewBase =
+    config.viewUrl !== undefined
+      ? parseViewUrlOption(config.viewUrl)
+      : undefined;
 
   let cached: { tool: ManifestTool; expiresAt: number } | undefined;
   let inFlight: Promise<ManifestTool> | undefined;
@@ -286,7 +302,9 @@ export function createTableMCPHandlerFromManifest(
         "The upstream manifest is not usable: the endpoint did not answer with a valid table manifest.",
       );
     }
-    return deriveManifestTool(manifest, config.description);
+    return deriveManifestTool(manifest, config.description, {
+      sharedViews: viewBase !== undefined,
+    });
   }
 
   async function getTool(): Promise<ManifestTool> {
@@ -305,11 +323,9 @@ export function createTableMCPHandlerFromManifest(
 
   async function fetchRows(
     tool: ManifestTool,
-    rawFilters: Record<string, unknown> | undefined,
+    asked: Record<string, unknown>,
   ): Promise<ListPayload> {
-    const filters: Record<string, unknown> = rawFilters
-      ? deserializeFilters(tool.filterSchema, rawFilters)
-      : {};
+    const filters = { ...asked };
     // The endpoint's declared defaults, for whatever the call left out — the
     // same request the table itself sends on first load.
     const { defaults } = tool.manifest;
@@ -382,10 +398,40 @@ export function createTableMCPHandlerFromManifest(
       {
         filters: tool.filtersZod.optional(),
         format: z.enum(tool.formats).default("json"),
+        // Only offered when there is a page to link to.
+        ...(viewBase
+          ? { view: z.string().optional().describe(VIEW_PARAM_DESCRIPTION) }
+          : {}),
       },
-      async ({ filters, format }) => {
+      async (args) => {
+        const { format } = args;
+        const view = "view" in args ? args.view : undefined;
         try {
-          const payload = await fetchRows(tool, filters);
+          const rawFilters =
+            viewBase && view !== undefined
+              ? mergeViewFilters(
+                  view,
+                  args.filters,
+                  viewBase,
+                  tool.filterSchema,
+                  tool.filtersZod,
+                )
+              : args.filters;
+          // What was asked for, before the endpoint's defaults are filled in:
+          // the link describes the view, and the page applies its own defaults.
+          const asked: Record<string, unknown> = rawFilters
+            ? deserializeFilters(tool.filterSchema, rawFilters)
+            : {};
+          const payload = await fetchRows(tool, asked);
+          const shared = viewBase
+            ? {
+                viewUrl: buildViewUrl(viewBase, tool.filterSchema, asked),
+                // What the link held, so the agent knows what it just ran.
+                ...(view !== undefined
+                  ? { filters: filtersToToolInput(tool.filterSchema, asked) }
+                  : {}),
+              }
+            : {};
           const meta = payload.meta;
           // Counts the endpoint did not claim are left out rather than
           // reported as a confident zero.
@@ -401,11 +447,16 @@ export function createTableMCPHandlerFromManifest(
           };
           const output =
             format === "metadata" && capabilities.facets
-              ? { ...counts, facets: pickFacets(tool.manifest, meta.facets) }
+              ? {
+                  ...counts,
+                  facets: pickFacets(tool.manifest, meta.facets),
+                  ...shared,
+                }
               : {
                   rows: payload.data,
                   ...counts,
                   nextCursor: payload.nextCursor ?? null,
+                  ...shared,
                 };
           return {
             content: [{ type: "text" as const, text: JSON.stringify(output) }],
@@ -416,7 +467,7 @@ export function createTableMCPHandlerFromManifest(
               {
                 type: "text" as const,
                 text:
-                  e instanceof UpstreamError
+                  e instanceof UpstreamError || e instanceof ViewLinkError
                     ? e.message
                     : "The upstream request failed.",
               },

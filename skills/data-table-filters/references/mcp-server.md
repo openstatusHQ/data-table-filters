@@ -162,21 +162,32 @@ export { handler as POST, handler as GET, handler as DELETE };
 
 ## Config
 
-| Option        | Type                     | Default        | Description                        |
-| ------------- | ------------------------ | -------------- | ---------------------------------- |
-| `schema`      | `SchemaDefinition`       | required       | BYOS field definitions             |
-| `description` | `string`                 | required       | Tool description (shown to agents) |
-| `getData`     | `(opts) => Promise<...>` | required       | Data source function               |
-| `name`        | `string`                 | `"data-table"` | MCP server name                    |
+| Option        | Type                     | Default        | Description                                                      |
+| ------------- | ------------------------ | -------------- | ---------------------------------------------------------------- |
+| `schema`      | `SchemaDefinition`       | required       | BYOS field definitions                                           |
+| `description` | `string`                 | required       | Tool description (shown to agents)                               |
+| `getData`     | `(opts) => Promise<...>` | required       | Data source function                                             |
+| `name`        | `string`                 | `"data-table"` | MCP server name                                                  |
+| `viewUrl`     | `string`                 | —              | Absolute URL of the page showing the table; enables shared views |
 
 ## Tool Parameters (`query_table`)
 
-| Parameter | Type    | Default  | Description                                           |
-| --------- | ------- | -------- | ----------------------------------------------------- |
-| `filters` | object? | `{}`     | Auto-generated from BYOS schema (includes pagination) |
-| `format`  | enum    | `"json"` | `"json"` or `"metadata"`                              |
+| Parameter | Type    | Default  | Description                                                          |
+| --------- | ------- | -------- | -------------------------------------------------------------------- |
+| `filters` | object? | `{}`     | Auto-generated from BYOS schema (includes pagination)                |
+| `format`  | enum    | `"json"` | `"json"` or `"metadata"`                                             |
+| `view`    | string? | —        | A view link to read filters from. Only offered when `viewUrl` is set |
 
 Pagination is handled via filter fields: `cursor` (Unix ms timestamp), `size` (rows per page, default 40), `direction` (`"prev"` or `"next"`). Sorting via `sort` (e.g. `{ id: "latency", desc: true }`).
+
+## Shared Views (`viewUrl`)
+
+Both factories take `viewUrl`: the absolute URL of the page in the app that renders the table with URL filter state (nuqs adapter). When set:
+
+- every result has a `viewUrl` — the page URL plus the call's filters and sort (no `cursor`/`size`/`direction`) — so the agent can hand a person a link to the exact view it queried;
+- the tool accepts `view`: a link a person shares (or its query string, `?level=error`). Its filters are applied, `filters` overrides per column, and the result echoes the parsed `filters`.
+
+A link is parsed, never fetched. A full link must point at the configured page (same origin and path, and any query parameter `viewUrl` itself carries), otherwise the call is a tool error. A relative `viewUrl` throws at handler creation.
 
 ## Schema Mapping (FieldConfig → Zod → JSON Schema)
 
@@ -238,6 +249,7 @@ src/lib/mcp/
   deserialize.ts    – timestamp number → Date (internal)
   server.ts         – createTableMCPHandler() factory
   from-manifest.ts  – createTableMCPHandlerFromManifest() factory
+  view.ts           – shared view links: build a `viewUrl`, read a `view` link (internal)
   index.ts          – Barrel exports
   __tests__/        – Unit tests for handler, schema-to-zod, deserialize
 

@@ -1,6 +1,7 @@
 import { filterSchema } from "@/app/infinite/filter-schema";
 import { db } from "@/db/drizzle";
 import { logs } from "@/db/drizzle/schema";
+import { BASE_URL } from "@/lib/metadata/shared-metadata";
 import { createDrizzleHandler } from "@dtf/registry/lib/drizzle";
 import { defineFilters } from "@dtf/registry/lib/filters";
 import { createTableMCPHandler } from "@dtf/registry/lib/mcp";
@@ -30,6 +31,8 @@ const handler = createTableMCPHandler({
   description:
     "Query HTTP request logs (Drizzle/Postgres) with filters for level, method, host, pathname, latency, status, regions, date range, sort, and cursor-based pagination (cursor, size, direction)",
   schema: mcpSchema,
+  // Results link to this page with the same filters applied.
+  viewUrl: `${BASE_URL}/drizzle`,
   getData: async ({ filters }) => {
     const result = await drizzleHandler.execute(
       filters as Record<string, unknown>,

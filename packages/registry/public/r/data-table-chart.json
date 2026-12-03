@@ -26,5 +26,6 @@
       "type": "registry:lib"
     }
   ],
+  "docs": "Pass it as the table's chartSlot: <DataTableInfinite chartSlot={<TimelineChart data={meta?.chartData ?? []} columnId=\"date\" />} />, imported from @/components/data-table/data-table-chart/timeline-chart. columnId is the timerange column the drag-to-zoom writes to. The endpoint has to return meta.chartData: the Drizzle handler does, and bucketChartData from @/lib/data-table/chart-data builds it for rows in memory. See https://data-table.openstatus.dev/docs/features",
   "type": "registry:block"
 }

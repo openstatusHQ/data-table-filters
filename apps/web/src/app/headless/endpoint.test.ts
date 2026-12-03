@@ -1,7 +1,9 @@
+import { TableManifestAuthError } from "@dtf/registry/lib/table-schema";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_MANIFEST,
   headlessHref,
+  manifestErrorHint,
   parseManifestInput,
   tableIdFor,
   timeColumnKey,
@@ -139,5 +141,33 @@ describe("timeColumnKey", () => {
         schema: { version: 1, columns: [columns[0]] } as never,
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("manifestErrorHint", () => {
+  const auth = new TableManifestAuthError({
+    status: 401,
+    url: "https://api.example.com/orders/schema",
+    scheme: "Bearer",
+  });
+
+  it("points at CORS when another host fails for some other reason", () => {
+    expect(
+      manifestErrorHint(new Error("Failed to fetch"), "api.example.com"),
+    ).toContain("api.example.com has to allow this origin");
+  });
+
+  // A 401 is an answer from the endpoint: the request got through, so CORS
+  // is not what is wrong.
+  it("points at credentials, not CORS, when the endpoint refuses the request", () => {
+    for (const host of ["api.example.com", null]) {
+      const hint = manifestErrorHint(auth, host);
+      expect(hint).toContain("data-table-proxy");
+      expect(hint).not.toContain("CORS");
+    }
+  });
+
+  it("has nothing to add for a failure on this site", () => {
+    expect(manifestErrorHint(new Error("500"), null)).toBeUndefined();
   });
 });
