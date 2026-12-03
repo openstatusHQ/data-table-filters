@@ -431,6 +431,9 @@ describe.skipIf(!hasTinybird)("the log viewer example route", () => {
       `direction=prev&cursor=${exampleRows[0]!.date.getTime()}&_meta=false`,
     );
     expect(poll.data).toEqual([]);
+    // The next poll asks from the same place: a row still being ingested
+    // with a timestamp before "now" is picked up once it lands.
+    expect(poll.prevCursor).toBe(exampleRows[0]!.date.getTime());
     const behind = await get(
       `direction=prev&size=3&cursor=${exampleRows[5]!.date.getTime()}&_meta=false`,
     );

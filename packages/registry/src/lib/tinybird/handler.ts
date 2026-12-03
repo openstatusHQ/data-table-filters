@@ -414,9 +414,15 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
       const lastRow = page[page.length - 1];
       const firstRow = page[0];
       const nextCursor = lastRow ? cursorValue(lastRow[cursorColumn]) : null;
+      // An empty page keeps the cursor it was asked from rather than jumping
+      // to now. Tinybird makes an appended row queryable a moment after its
+      // timestamp, so a live poll that moved its cursor to the clock would
+      // skip every row still in flight when it ran.
       const prevCursor = firstRow
         ? cursorValue(firstRow[cursorColumn])
-        : Date.now();
+        : cursor != null
+          ? at.getTime()
+          : Date.now();
 
       return {
         data: page,

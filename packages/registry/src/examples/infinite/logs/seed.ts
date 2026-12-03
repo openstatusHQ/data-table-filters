@@ -11,8 +11,13 @@
 import { createRows } from "../data";
 import { appendRows, TINYBIRD_URL } from "./tinybird";
 
+/** The generator's ids are fixed, so a second run would repeat them. */
+function freshId(): string {
+  return crypto.randomUUID().replaceAll("-", "");
+}
+
 async function main() {
-  const rows = createRows();
+  const rows = createRows().map((row) => ({ ...row, uuid: freshId() }));
   await appendRows(rows);
   console.log(`Appended ${rows.length} rows to ${TINYBIRD_URL}.`);
 
@@ -21,9 +26,7 @@ async function main() {
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const template = rows[Math.floor(Math.random() * rows.length)]!;
-    await appendRows([
-      { ...template, uuid: crypto.randomUUID(), date: new Date() },
-    ]);
+    await appendRows([{ ...template, uuid: freshId(), date: new Date() }]);
   }
 }
 

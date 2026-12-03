@@ -211,6 +211,32 @@ describe("createTinybirdHandler queries", () => {
   });
 });
 
+describe("createTinybirdHandler prevCursor", () => {
+  const handler = () =>
+    createTinybirdHandler({
+      query: fakeQuery().query,
+      datasource: "logs",
+      filters,
+      columnMapping: mapping,
+      cursorColumn: "date",
+    });
+
+  it("keeps the cursor of an empty live poll, so late rows are not skipped", async () => {
+    const result = await handler().execute(
+      { cursor: new Date(1_000), direction: "prev" },
+      { meta: false },
+    );
+    expect(result.data).toEqual([]);
+    expect(result.prevCursor).toBe(1_000);
+  });
+
+  it("starts from now when an empty page had no cursor", async () => {
+    const before = Date.now();
+    const result = await handler().execute({});
+    expect(result.prevCursor).toBeGreaterThanOrEqual(before);
+  });
+});
+
 describe("createTinybirdHandler with meta: false", () => {
   it("runs only the page query and keeps an explicit range", async () => {
     const { query, seen } = fakeQuery();
