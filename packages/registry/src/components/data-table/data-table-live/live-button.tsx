@@ -82,7 +82,8 @@ export function LiveButton({
 /**
  * While `live` is true, calls `fetchPreviousPage` now and then again
  * `interval` ms after each call settles. A call still in flight when live
- * mode turns off (or the component unmounts) schedules nothing more.
+ * mode turns off (or the component unmounts) schedules nothing more, and
+ * a call that fails is retried at the next interval.
  */
 export function useLivePolling(
   live: boolean,
@@ -98,7 +99,12 @@ export function useLivePolling(
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
     async function fetchData() {
-      await fetchPreviousPage?.();
+      try {
+        await fetchPreviousPage?.();
+      } catch {
+        // A failed poll (a network blip) must not end live mode: try again
+        // at the next interval.
+      }
       if (!active) return;
       timeoutId = setTimeout(fetchData, interval);
     }

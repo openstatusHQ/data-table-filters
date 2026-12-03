@@ -67,6 +67,18 @@ describe("useLivePolling", () => {
     expect(fetchPreviousPage).toHaveBeenCalledTimes(3);
   });
 
+  it("keeps polling after a poll fails", async () => {
+    const fetchPreviousPage = vi
+      .fn<() => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(undefined);
+    render(true, fetchPreviousPage);
+    expect(fetchPreviousPage).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(INTERVAL));
+    expect(fetchPreviousPage).toHaveBeenCalledTimes(2);
+  });
+
   // Regression: a poll that resolved after live mode was turned off used to
   // schedule the next one, so polling never stopped.
   it("schedules nothing when live mode turns off while a poll is in flight", async () => {
