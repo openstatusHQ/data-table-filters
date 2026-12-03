@@ -91,6 +91,19 @@ describe("example route pagination", () => {
       first.data.slice(0, 9).map((row) => row.uuid),
     );
   });
+
+  // Regression: an empty page answered `prevCursor: null`, which makes
+  // `getPreviousPageParam` return null and ends live polling for good.
+  it("keeps the request cursor as prevCursor on an empty prev page", async () => {
+    const newest = rows[0].date.getTime();
+    const page = await fetchPage({
+      direction: "prev",
+      cursor: String(newest),
+      _meta: "false",
+    });
+    expect(page.data).toEqual([]);
+    expect(page.prevCursor).toBe(newest);
+  });
 });
 
 describe("timing phases", () => {
