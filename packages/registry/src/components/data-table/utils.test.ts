@@ -9,7 +9,10 @@ import type { DataTableFilterField } from "./types";
 import {
   canLoadMore,
   columnSizeStyle,
+  DEFAULT_VIRTUAL_ROW_HEIGHT,
   deserialize,
+  getVirtualRowEstimate,
+  getVirtualSpacerHeights,
   serializeColumnFilters,
 } from "./utils";
 
@@ -367,5 +370,78 @@ describe("columnSizeStyle", () => {
       width: w,
       maxWidth: w,
     });
+  });
+});
+
+describe("getVirtualRowEstimate", () => {
+  it("uses the caller's estimate when it is a positive height", () => {
+    expect(getVirtualRowEstimate(48)).toBe(48);
+  });
+
+  it("falls back to the default row height when unset or unusable", () => {
+    // A zero, negative or NaN estimate would collapse the spacer rows and
+    // make the unmounted rows unreachable by scrolling.
+    expect(getVirtualRowEstimate()).toBe(DEFAULT_VIRTUAL_ROW_HEIGHT);
+    expect(getVirtualRowEstimate(0)).toBe(DEFAULT_VIRTUAL_ROW_HEIGHT);
+    expect(getVirtualRowEstimate(-10)).toBe(DEFAULT_VIRTUAL_ROW_HEIGHT);
+    expect(getVirtualRowEstimate(Number.NaN)).toBe(DEFAULT_VIRTUAL_ROW_HEIGHT);
+    expect(getVirtualRowEstimate(Number.POSITIVE_INFINITY)).toBe(
+      DEFAULT_VIRTUAL_ROW_HEIGHT,
+    );
+  });
+});
+
+describe("getVirtualSpacerHeights", () => {
+  it("stands in for the rows above and below the mounted window", () => {
+    // 100 rows of 37px, window covering rows 40 to 59.
+    expect(
+      getVirtualSpacerHeights({
+        virtualItems: [
+          { start: 40 * 37, end: 41 * 37 },
+          { start: 59 * 37, end: 60 * 37 },
+        ],
+        totalSize: 100 * 37,
+      }),
+    ).toEqual({ top: 40 * 37, bottom: 40 * 37 });
+  });
+
+  it("does not count the sticky header twice in the top spacer", () => {
+    // The virtualizer offsets every item by the scroll margin, but the
+    // header already occupies that space in the table flow.
+    expect(
+      getVirtualSpacerHeights({
+        virtualItems: [{ start: 41 + 40 * 37, end: 41 + 41 * 37 }],
+        totalSize: 41 + 100 * 37,
+        scrollMargin: 41,
+      }),
+    ).toEqual({ top: 40 * 37, bottom: 59 * 37 });
+  });
+
+  it("is zero at both ends when the window covers every row", () => {
+    expect(
+      getVirtualSpacerHeights({
+        virtualItems: [
+          { start: 0, end: 37 },
+          { start: 9 * 37, end: 10 * 37 },
+        ],
+        totalSize: 10 * 37,
+      }),
+    ).toEqual({ top: 0, bottom: 0 });
+  });
+
+  it("is zero when nothing is mounted", () => {
+    expect(getVirtualSpacerHeights({ virtualItems: [], totalSize: 0 })).toEqual(
+      { top: 0, bottom: 0 },
+    );
+  });
+
+  it("never goes negative when measurements shrink the total", () => {
+    expect(
+      getVirtualSpacerHeights({
+        virtualItems: [{ start: 10, end: 400 }],
+        totalSize: 370,
+        scrollMargin: 41,
+      }),
+    ).toEqual({ top: 0, bottom: 0 });
   });
 });
