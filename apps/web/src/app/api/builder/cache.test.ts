@@ -1,7 +1,12 @@
 import type { SchemaJSON } from "@dtf/registry/lib/table-schema";
 import { col, createTableSchema } from "@dtf/registry/lib/table-schema";
 import { describe, expect, it } from "vitest";
-import { getBuilderData, storeBuilderData, updateBuilderSchema } from "./cache";
+import {
+  getBuilderData,
+  MAX_DATASETS,
+  storeBuilderData,
+  updateBuilderSchema,
+} from "./cache";
 
 const SAMPLE_SCHEMA: SchemaJSON = createTableSchema({
   name: col.string().label("Name").filterable("input"),
@@ -21,6 +26,32 @@ describe("builder cache", () => {
       const id1 = storeBuilderData(SAMPLE_DATA, SAMPLE_SCHEMA);
       const id2 = storeBuilderData(SAMPLE_DATA, SAMPLE_SCHEMA);
       expect(id1).not.toBe(id2);
+    });
+  });
+
+  describe("limit", () => {
+    const fill = (count: number) => {
+      for (let i = 0; i < count; i++) {
+        storeBuilderData(SAMPLE_DATA, SAMPLE_SCHEMA);
+      }
+    };
+
+    it("drops the oldest dataset past the limit", () => {
+      const id = storeBuilderData(SAMPLE_DATA, SAMPLE_SCHEMA);
+      fill(MAX_DATASETS - 1);
+      expect(getBuilderData(id)).toBeDefined();
+      fill(MAX_DATASETS);
+      expect(getBuilderData(id)).toBeUndefined();
+    });
+
+    it("keeps a dataset that is still in use", () => {
+      const id = storeBuilderData(SAMPLE_DATA, SAMPLE_SCHEMA);
+      const unused = storeBuilderData(SAMPLE_DATA, SAMPLE_SCHEMA);
+      fill(MAX_DATASETS - 2);
+      expect(getBuilderData(id)).toBeDefined();
+      fill(1);
+      expect(getBuilderData(id)).toBeDefined();
+      expect(getBuilderData(unused)).toBeUndefined();
     });
   });
 
