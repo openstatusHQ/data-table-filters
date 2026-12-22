@@ -46,6 +46,29 @@ The main infinite scroll table component. Located at `src/app/infinite/data-tabl
 />
 ```
 
+### Row virtualization
+
+By default every loaded row is mounted. For large loaded row sets, opt in to
+row virtualization so only the rows in and near the scroll viewport are
+mounted, with spacer rows preserving the scroll height:
+
+```tsx
+<DataTableInfinite
+  columns={columns}
+  data={flatData}
+  fetchNextPage={fetchNextPage}
+  virtualizeRows
+  virtualRowHeight={37}
+  virtualOverscan={8}
+/>
+```
+
+`virtualRowHeight` is an estimate in pixels (rows are measured after mount)
+and `virtualOverscan` is how many extra rows stay mounted above and below the
+viewport. Infinite loading, the Load More footer, column sizing and row
+selection work as before; a `renderLiveRow` marker only mounts while its row
+is inside the window.
+
 ## DataTableFilterControls
 
 The left sidebar with accordion-based filter controls. Renders the appropriate UI component for each filter type:

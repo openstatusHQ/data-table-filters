@@ -135,3 +135,51 @@ export function columnSizeStyle(
   if (hasMin) return { minWidth: width };
   return undefined;
 }
+
+/**
+ * Estimated height of one data row before it has been measured: `text-sm`
+ * (20px line height) plus the cell's `p-2` vertical padding (16px) plus the
+ * row's bottom border (1px).
+ */
+export const DEFAULT_VIRTUAL_ROW_HEIGHT = 37;
+
+/**
+ * The estimate handed to the row virtualizer. A non-positive or non-finite
+ * `virtualRowHeight` would collapse the spacer rows and make every row
+ * unreachable by scrolling, so it falls back to the default instead.
+ */
+export function getVirtualRowEstimate(virtualRowHeight?: number): number {
+  return virtualRowHeight !== undefined &&
+    Number.isFinite(virtualRowHeight) &&
+    virtualRowHeight > 0
+    ? virtualRowHeight
+    : DEFAULT_VIRTUAL_ROW_HEIGHT;
+}
+
+/**
+ * Heights for the spacer rows that stand in for the unmounted rows above and
+ * below the virtualized window, so the scroll container keeps the height (and
+ * the scrollbar) of the full row set.
+ *
+ * `scrollMargin` is the sticky header: the virtualizer offsets every item by
+ * it, but the header already occupies that space in the table flow, so the top
+ * spacer must not count it twice. `totalSize` includes the margin too, which
+ * is why the bottom spacer is simply what is left after the last item.
+ */
+export function getVirtualSpacerHeights({
+  virtualItems,
+  totalSize,
+  scrollMargin = 0,
+}: {
+  virtualItems: readonly { start: number; end: number }[];
+  totalSize: number;
+  scrollMargin?: number;
+}): { top: number; bottom: number } {
+  const first = virtualItems[0];
+  const last = virtualItems[virtualItems.length - 1];
+  if (!first || !last) return { top: 0, bottom: 0 };
+  return {
+    top: Math.max(0, first.start - scrollMargin),
+    bottom: Math.max(0, totalSize - last.end),
+  };
+}
