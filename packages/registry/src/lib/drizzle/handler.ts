@@ -16,6 +16,7 @@ import type {
   DrizzleDB,
   DrizzleQueryScope,
   SortDescriptor,
+  SortList,
 } from "./types";
 
 /**
@@ -294,7 +295,8 @@ export function createDrizzleHandler(config: DrizzleHandlerConfig) {
         search.size > 0
           ? Math.min(search.size, maxSize)
           : defaultSize;
-      const sort = (search.sort as SortDescriptor) ?? null;
+      // One sort (`field.sort()`) or a list of them (`field.multiSort()`).
+      const sort = (search.sort as SortDescriptor | SortList) ?? null;
       const cursor = (search.cursor as Date | number | null) ?? null;
       const direction = (search.direction as "prev" | "next") ?? "next";
 
@@ -373,7 +375,7 @@ export function createDrizzleHandler(config: DrizzleHandlerConfig) {
       const filterRowCount = filterResult[0]?.total ?? 0;
 
       // --- Sort + Cursor Pagination ---
-      const orderBy = buildOrderBy(columnMapping, sort);
+      const orderBy = buildOrderBy(columnMapping, sort, direction);
 
       const {
         cursorCondition,

@@ -121,13 +121,13 @@ cannot identify.
 
 The manifest is a versioned, published format, not just a TypeScript type. The
 JSON Schema (draft 2020-12) for the current version is served at
-[`https://data-table.openstatus.dev/schema/table-manifest.v0.0.1.json`](/schema/table-manifest.v0.0.1.json),
+[`https://data-table.openstatus.dev/schema/table-manifest.v0.1.0.json`](/schema/table-manifest.v0.1.0.json),
 which is also its `$id`. Point a validator at it from any language. Tests pin
 it to `parseTableManifest`, so the two cannot drift, and check that manifests
 written to every published version are still read.
 
-**Versioning.** `version` is the spec version as semver, currently `"0.0.1"`
-(`TABLE_MANIFEST_VERSION`). It covers both the manifest and the list
+**Versioning.** `version` is the spec version as semver. The current spec is
+`"0.1.0"` (`TABLE_MANIFEST_VERSION`). It covers both the manifest and the list
 endpoint's [wire contract](/docs/data-layer#request-format): parameter names,
 delimiters, filter encodings and the response shape.
 
@@ -157,12 +157,30 @@ a client built for `0.2.0` also reads `0.0.x` and `0.1.x`; a client built for
 including a version that is not plain semver, is rejected with a
 `TableManifestError` that names the versions the build reads, rather than
 rendered as a guess. A manifest with no `version`, or with the number `1` that
-endpoints sent before the version became semver, is read as `0.0.1`.
+endpoints sent before the version became semver, is read as a `0.0.x` manifest.
 
-**For endpoint authors.** Send the version you implemented, and keep sending
-it until you implement a newer one. Newer clients keep reading it within the
-same major: every published version within the current major stays readable,
-and dropping one is a major bump.
+**Why `0.1.0` is a minor bump.** `0.1.0` added
+[filter operators](/docs/data-layer#request-format) and sorting on several
+columns. Both are optional capabilities, but operators change what a value on
+the wire means. A `0.0.x` client does not know the `~` escape, so it sends a
+literal value that starts with `!`, `=`, `<`, `>` or `~` as it is, and an
+endpoint that declares operators reads the start of that value as an operator.
+That is breaking, so a `0.0.x` client refuses a `0.1.0` manifest rather than
+send it the wrong filter.
+
+**The version a manifest carries.** `createTableManifest` stamps the lowest
+version that can express the manifest: `"0.0.1"`, unless it declares a filter
+operator or `multiSort`, and `"0.1.0"` then. So updating this package on an
+endpoint changes nothing for the tables already pointed at it. The manifest
+moves to `0.1.0` when you add `filterOperators` or `multiSort` to its
+capabilities, and from then on a `0.0.x` client shows an error instead of the
+table. **Update your clients first, then declare the new capabilities.**
+
+**For endpoint authors.** In another language, follow the same rule: send the
+lowest version that has every field you use, and keep sending it until you use
+a newer one. Newer clients keep reading it within the same major: every
+published version within the current major stays readable, and dropping one is
+a major bump.
 
 The schema says what a conforming endpoint sends. The parser is more forgiving
 on the way in: it drops an unusable column, action or `auth` with a warning and
@@ -283,6 +301,21 @@ to degrade — it rendered empty filters and a blank count.
 | `chart`              | The chart slot is not rendered at all                           |
 | `backwardPagination` | The live button is not rendered, rather than rendered and inert |
 | `actions`            | No action column, no bulk bar                                   |
+
+`filterOperators` (spec `0.1.0`) is a list rather than a flag: the
+[filter operators](/docs/data-layer#request-format) the endpoint reads, out of
+`not`, `is`, `isNot`, `gt`, `gte`, `lt` and `lte`. `DataTableRemote` accepts
+`level:!error` or `latency:>=500` in the command bar and the URL only for the
+operators listed; left out, the table sends plain values only, as a `0.0.x`
+endpoint expects. The list is ignored on a manifest that says `0.0.x`.
+
+`multiSort` (spec `0.1.0`) says the endpoint orders by
+[several columns](/docs/data-layer#request-format):
+`?sort=latency.desc,date.asc`. `DataTableRemote` then writes every sorted
+column to the URL and the request. Left out, it sends the first sorted column
+alone, as `?sort=latency.desc`, which is what a `0.0.x` endpoint reads; the
+flag is ignored on a manifest that says `0.0.x`, and on one with a sortable
+column key that contains a comma. `defaults.sort` stays a single sort.
 
 Every capability defaults to **off**. A table that renders no chart against a
 server that has one is a missing feature; a table that renders a chart against a
@@ -651,6 +684,15 @@ page differs from the first
 — the check that catches an endpoint silently ignoring `cursor`, which is an
 infinite scroll that never advances — that `direction=prev` works when declared,
 and that an unknown query parameter is ignored.
+
+For an endpoint that declares `filterOperators`, it probes three of them:
+`not` on a checkbox column (no returned row has the value, and the two counts
+add up to the total), `gte` and `lt`. The operators it did not probe are named
+in a skipped check, `operators-unprobed`, so a green report does not read as
+full coverage. For one that declares `multiSort`, it checks that a sort list is
+split into its entries; it does not check the order the second entry gives the
+rows the first left tied, because an endpoint that orders by its cursor first
+decides those by the cursor.
 
 It does not check filter _semantics_; that needs known data and belongs to the
 filter corpus. See [Data Layer](/docs/data-layer) for the request and response

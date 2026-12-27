@@ -1,0 +1,392 @@
+// @vitest-environment jsdom
+
+import { DataTableFilterCheckbox } from "@dtf/registry/components/data-table/data-table-filter-checkbox";
+import { DataTableFilterInput } from "@dtf/registry/components/data-table/data-table-filter-input";
+import { DataTableFilterSlider } from "@dtf/registry/components/data-table/data-table-filter-slider";
+import { DataTableContext } from "@dtf/registry/components/data-table/data-table-provider";
+import { DataTableSheetRowAction } from "@dtf/registry/components/data-table/data-table-sheet/data-table-sheet-row-action";
+import type { DataTableFilterField } from "@dtf/registry/components/data-table/types";
+import { operatorLabel } from "@dtf/registry/components/data-table/utils";
+import { FILTER_OPERATORS } from "@dtf/registry/lib/delimiters";
+import { act, type ContextType, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * The sidebar controls next to a filter that carries an operator.
+ *
+ * Operators are typed in the command (`level:!error`, `latency:>=500`); the
+ * sidebar has no control to pick one. What it must not do is break one: these
+ * controls used to assume a plain value, so a negated list rendered as nothing
+ * checked and the first click replaced it with a plain filter.
+ *
+ * Every control says which operator it is under the same way: `operatorLabel`
+ * in a caption right above the control.
+ */
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
+type Row = { level: string; host: string; latency: number };
+
+let container: HTMLDivElement;
+let root: Root;
+const setFilterValue = vi.fn();
+
+function render(filters: Record<string, unknown>, node: ReactNode) {
+  const context = {
+    table: {
+      getColumn: () => ({
+        setFilterValue,
+        getFilterValue: () => Object.values(filters)[0],
+        getFacetedUniqueValues: () => new Map(),
+        getFacetedMinMaxValues: () => undefined,
+      }),
+    },
+    columnFilters: Object.entries(filters).map(([id, value]) => ({
+      id,
+      value,
+    })),
+    isLoading: false,
+  } as unknown as ContextType<typeof DataTableContext>;
+  act(() =>
+    root.render(
+      <DataTableContext.Provider value={context}>
+        {node}
+      </DataTableContext.Provider>,
+    ),
+  );
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  setFilterValue.mockClear();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.useRealTimers();
+});
+
+const levelOptions = ["error", "warn", "info"].map((value) => ({
+  label: value,
+  value,
+}));
+
+function checkbox(value: string) {
+  const box = container.querySelector<HTMLButtonElement>(
+    `[id="level-${value}"]`,
+  );
+  if (!box) throw new Error(`no checkbox for ${value}`);
+  return box;
+}
+
+function clickOn(element: Element) {
+  act(() => {
+    element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+}
+
+// The one place an operator is shown: a caption on top of the control.
+function caption() {
+  return container.querySelector(":scope > div > p")?.textContent ?? null;
+}
+
+describe("operatorLabel", () => {
+  it.each([
+    ["not", "is not"],
+    ["is", "is exactly"],
+    ["isNot", "is not exactly"],
+    ["gt", "is greater than"],
+    ["gte", "is at least"],
+    ["lt", "is less than"],
+    ["lte", "is at most"],
+  ] as const)("words %s as %s", (operator, label) => {
+    expect(operatorLabel(operator)).toBe(label);
+  });
+
+  it("has a wording for every operator", () => {
+    for (const operator of FILTER_OPERATORS) {
+      expect(operatorLabel(operator)).toMatch(/^is /);
+    }
+  });
+});
+
+describe("DataTableFilterCheckbox with a negated filter", () => {
+  const field = (
+    <DataTableFilterCheckbox<Row>
+      type="checkbox"
+      label="Level"
+      value="level"
+      options={levelOptions}
+    />
+  );
+
+  it("checks the values under the operator and says it is a negation", () => {
+    render({ level: { operator: "not", value: ["error", "warn"] } }, field);
+    expect(checkbox("error").getAttribute("aria-checked")).toBe("true");
+    expect(checkbox("warn").getAttribute("aria-checked")).toBe("true");
+    expect(checkbox("info").getAttribute("aria-checked")).toBe("false");
+    expect(caption()).toBe("is not");
+  });
+
+  it("says nothing for a plain filter", () => {
+    render({ level: ["error"] }, field);
+    expect(checkbox("error").getAttribute("aria-checked")).toBe("true");
+    expect(caption()).toBeNull();
+  });
+
+  // Regression: `hidden group-hover:block` left no way to reach "only" from
+  // the keyboard or on a touch screen.
+  it("keeps the only button focusable, and shown without hover", () => {
+    render({}, field);
+    const only = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "only",
+    )!;
+    const classes = only.className.split(" ");
+    expect(classes).not.toContain("hidden");
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        "opacity-0",
+        "group-hover:opacity-100",
+        "focus-visible:opacity-100",
+        "[@media(hover:none)]:opacity-100",
+      ]),
+    );
+    expect(only.className).not.toContain("transition-all");
+
+    // Regression: "only" lay over the count with a blur behind it, and a
+    // count wider than the word ("2.6k") showed around it. The count now
+    // gives way instead, except on touch, where the two sit side by side.
+    // Without a transition: a cross-fade showed both at once for a moment.
+    const count = only.previousElementSibling!;
+    expect(count.className).not.toContain("transition");
+    expect(only.className).not.toMatch(/transition-\[[^\]]*opacity/);
+    expect(count.className.split(" ")).toEqual(
+      expect.arrayContaining([
+        "[@media(hover:hover)]:group-hover:opacity-0",
+        "[@media(hover:hover)]:group-has-[button:focus-visible]:opacity-0",
+      ]),
+    );
+    expect(only.className).not.toContain("backdrop-blur");
+    expect(only.closest(".group")!.className).toContain(
+      "[@media(hover:none)]:pr-12",
+    );
+
+    clickOn(only);
+    expect(setFilterValue).toHaveBeenLastCalledWith(["error"]);
+  });
+
+  it("keeps the operator when a value is added or removed", () => {
+    render({ level: { operator: "not", value: ["error"] } }, field);
+    clickOn(checkbox("warn"));
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "not",
+      value: ["error", "warn"],
+    });
+  });
+
+  it("clears the filter when the last value under the operator goes", () => {
+    render({ level: { operator: "not", value: ["error"] } }, field);
+    clickOn(checkbox("error"));
+    expect(setFilterValue).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("writes a plain list for a plain filter, as before", () => {
+    render({ level: ["error"] }, field);
+    clickOn(checkbox("warn"));
+    expect(setFilterValue).toHaveBeenLastCalledWith(["error", "warn"]);
+  });
+});
+
+describe("DataTableFilterInput with an operator", () => {
+  const field = (
+    <DataTableFilterInput<Row> type="input" label="Host" value="host" />
+  );
+  const input = () => container.querySelector<HTMLInputElement>("input#host")!;
+
+  function type(text: string) {
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      setValue?.call(input(), text);
+      input().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+  }
+
+  it("shows the text under the operator, and the operator above it", () => {
+    render({ host: { operator: "isNot", value: "api" } }, field);
+    expect(input().value).toBe("api");
+    expect(caption()).toBe("is not exactly");
+    // In words only: the prefix is the command's notation.
+    expect(container.textContent).not.toContain("!=");
+  });
+
+  it("never writes the bare text over the operator value", () => {
+    render({ host: { operator: "not", value: "api" } }, field);
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    for (const [written] of setFilterValue.mock.calls) {
+      expect(written).toEqual({ operator: "not", value: "api" });
+    }
+  });
+
+  it("keeps the operator when the text is edited", () => {
+    render({ host: { operator: "not", value: "api" } }, field);
+    type("edge");
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "not",
+      value: "edge",
+    });
+  });
+
+  it("clears the filter when the text is emptied", () => {
+    render({ host: { operator: "not", value: "api" } }, field);
+    type("");
+    expect(setFilterValue).toHaveBeenLastCalledWith(null);
+  });
+
+  it("writes the bare text for a plain filter, as before", () => {
+    render({ host: "api" }, field);
+    type("edge");
+    expect(setFilterValue).toHaveBeenLastCalledWith("edge");
+    expect(caption()).toBeNull();
+  });
+});
+
+describe("DataTableFilterSlider with a comparison", () => {
+  const field = (
+    <DataTableFilterSlider<Row>
+      type="slider"
+      label="Latency"
+      value="latency"
+      min={0}
+      max={5000}
+    />
+  );
+  const bounds = () =>
+    ["min-latency", "max-latency"].map(
+      (id) => container.querySelector<HTMLInputElement>(`input#${id}`)!.value,
+    );
+
+  it.each([
+    ["gte", [500], ["500", "5000"]],
+    ["gt", 500, ["500", "5000"]],
+    ["lte", [500], ["0", "500"]],
+    ["lt", [500], ["0", "500"]],
+  ])(
+    "shows %s as a range and leaves the filter alone",
+    (operator, value, shown) => {
+      render({ latency: { operator, value } }, field);
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(bounds()).toEqual(shown);
+      expect(setFilterValue).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["gte", "is at least"],
+    ["gt", "is greater than"],
+    ["lte", "is at most"],
+    ["lt", "is less than"],
+  ])(
+    "says %s above the range, which shows both the same way",
+    (operator, label) => {
+      render({ latency: { operator, value: [500] } }, field);
+      expect(caption()).toBe(label);
+    },
+  );
+
+  it("says nothing for a plain range", () => {
+    render({ latency: [100, 500] }, field);
+    expect(caption()).toBeNull();
+  });
+
+  it("writes a plain range once a bound is edited", () => {
+    render({ latency: { operator: "gte", value: [500] } }, field);
+    const min = container.querySelector<HTMLInputElement>("input#min-latency")!;
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      setValue?.call(min, "700");
+      min.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(setFilterValue).toHaveBeenLastCalledWith([700, 5000]);
+  });
+
+  it("still writes a plain range back, as before", () => {
+    render({ latency: [100, 500] }, field);
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(bounds()).toEqual(["100", "500"]);
+    expect(setFilterValue).toHaveBeenLastCalledWith([100, 500]);
+  });
+});
+
+describe("DataTableSheetRowAction next to a negated filter", () => {
+  const filterFields: DataTableFilterField<Row>[] = [
+    { label: "Level", value: "level", type: "checkbox", options: levelOptions },
+  ];
+
+  function include(current: unknown) {
+    const column = { setFilterValue, getFilterValue: () => current };
+    act(() =>
+      root.render(
+        <DataTableSheetRowAction<Row, DataTableFilterField<Row>>
+          fieldValue="level"
+          filterFields={filterFields}
+          value="warn"
+          table={{ getColumn: () => column } as never}
+        >
+          warn
+        </DataTableSheetRowAction>,
+      ),
+    );
+    const trigger = container.querySelector("button")!;
+    act(() => {
+      trigger.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+    });
+    const item = [...document.body.querySelectorAll('[role="menuitem"]')].find(
+      (el) => el.textContent?.includes("Include"),
+    );
+    if (!item) throw new Error("no Include item");
+    clickOn(item);
+  }
+
+  it("replaces it with a plain filter instead of throwing", () => {
+    include({ operator: "not", value: ["error"] });
+    expect(setFilterValue).toHaveBeenLastCalledWith(["warn"]);
+  });
+
+  it("adds to a plain filter, as before", () => {
+    include(["error"]);
+    expect(setFilterValue).toHaveBeenLastCalledWith(["error", "warn"]);
+  });
+});

@@ -21,11 +21,13 @@ import {
   type PaginationStrategy,
   type Transport,
 } from "@dtf/registry/lib/data-table";
+import { isFilterOperator } from "@dtf/registry/lib/delimiters";
 import { useNuqsAdapter } from "@dtf/registry/lib/store/adapters/nuqs";
 import { schemaToNuqsParsers } from "@dtf/registry/lib/store/adapters/nuqs/parser-bridge";
 import { useFilterState } from "@dtf/registry/lib/store/hooks/useFilterState";
 import { DataTableStoreProvider } from "@dtf/registry/lib/store/provider/DataTableStoreProvider";
 import { field } from "@dtf/registry/lib/store/schema";
+import { toSortList } from "@dtf/registry/lib/store/schema/field";
 import type { SchemaDefinition } from "@dtf/registry/lib/store/schema/types";
 import {
   applyRenderers,
@@ -49,7 +51,7 @@ import {
   useQueryClient,
   type FetchPreviousPageOptions,
 } from "@tanstack/react-query";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ColumnDef, ColumnPinningState } from "@tanstack/react-table";
 import * as React from "react";
 
 /**
@@ -129,6 +131,11 @@ export type DataTableRemoteProps = {
    * an extra column ships hidden until enabled from the view options.
    */
   defaultColumnVisibility?: Record<string, boolean>;
+  /**
+   * Columns pinned to the left (`start`) or right (`end`) edge until the user
+   * changes it, by column id. Keep the object stable — a module constant.
+   */
+  defaultColumnPinning?: ColumnPinningState;
   /** Distinguishes this table's URL state and query cache from another's. */
   tableId?: string;
   /** Rendered while the manifest is in flight. */
@@ -419,15 +426,36 @@ export function withManifestDefaults(
 ): Record<string, unknown> {
   const sort = defaults?.sort;
   const size = fillSize ? defaults?.size : undefined;
-  const addSort = sort && (search.sort === null || search.sort === undefined);
+  // A `field.multiSort()` state is a list, empty when unset, and takes the
+  // default as a list of one.
+  const sortList = Array.isArray(search.sort) ? search.sort : null;
+  const addSort =
+    sort &&
+    (search.sort === null ||
+      search.sort === undefined ||
+      sortList?.length === 0);
   const addSize =
     size !== undefined && (search.size === null || search.size === undefined);
   if (!addSort && !addSize) return search;
   return {
     ...search,
-    ...(addSort ? { sort } : {}),
+    ...(addSort ? { sort: sortList ? [sort] : sort } : {}),
     ...(addSize ? { size } : {}),
   };
+}
+
+/**
+ * The `sort` field of a remote table's state: several columns only when the
+ * endpoint declares `capabilities.multiSort`, one otherwise.
+ *
+ * This is the gate. With `field.sort()` the table writes its first sorted
+ * column and nothing else, so an endpoint that reads one sort is never sent
+ * `?sort=a.desc,b.asc`, which it would take for one unknown column.
+ */
+export function remoteSortField(
+  capabilities: Pick<TableManifest["capabilities"], "multiSort">,
+) {
+  return capabilities.multiSort ? field.multiSort() : field.sort();
 }
 
 export function DataTableRemote({
@@ -499,6 +527,7 @@ function RemoteTable({
   renderers,
   extraColumns,
   defaultColumnVisibility: visibilityOverrides,
+  defaultColumnPinning,
   tableId = "remote",
   ...slots
 }: RemoteTableProps) {
@@ -544,15 +573,31 @@ function RemoteTable({
   // no parser for is dropped: without them the sheet never opens and a live
   // button has nothing to flip. `live` is only declared when the endpoint can
   // page backwards, which is the only way live mode gets new rows.
+  //
+  // Filter operators (`level:!error`, `latency:>=500`) are only read and sent
+  // when the endpoint declares them: one that does not know `>=500` would
+  // ignore the filter and answer with every row. Keyed by the joined names,
+  // since a re-fetched manifest is a new array with the same content.
   const backwardPagination = manifest.capabilities.backwardPagination;
+  const multiSort = manifest.capabilities.multiSort === true;
+  const operatorsKey = (manifest.capabilities.filterOperators ?? []).join(",");
   const filterSchema = React.useMemo(
     () =>
-      generateFilterSchema(definition, {
-        sort: field.sort(),
-        uuid: field.string(),
-        ...(backwardPagination ? { live: field.boolean().default(false) } : {}),
-      }),
-    [definition, backwardPagination],
+      generateFilterSchema(
+        definition,
+        {
+          // One sort, unless the endpoint orders by several.
+          sort: remoteSortField({ multiSort }),
+          uuid: field.string(),
+          ...(backwardPagination
+            ? { live: field.boolean().default(false) }
+            : {}),
+        },
+        {
+          operators: operatorsKey.split(",").filter(isFilterOperator),
+        },
+      ),
+    [definition, backwardPagination, operatorsKey, multiSort],
   );
 
   const effectiveTransport = React.useMemo(
@@ -595,6 +640,7 @@ function RemoteTable({
         filterFields={filterFields}
         sheetFields={sheetFields}
         defaultColumnVisibility={defaultColumnVisibility}
+        defaultColumnPinning={defaultColumnPinning}
         filterSchema={filterSchema.definition}
         queryOptions={queryOptions}
         hasCustomPagination={pagination !== undefined}
@@ -611,6 +657,7 @@ type RemoteTableQueryProps = RemoteSlots & {
   filterFields: DataTableFilterField<RemoteRow>[];
   sheetFields: SheetField<RemoteRow>[];
   defaultColumnVisibility: Record<string, boolean>;
+  defaultColumnPinning?: ColumnPinningState;
   filterSchema: SchemaDefinition;
   queryOptions: ReturnType<
     typeof createDataTableQueryOptions<RemoteRow[], unknown>
@@ -628,6 +675,7 @@ function RemoteTableQuery({
   filterFields,
   sheetFields,
   defaultColumnVisibility,
+  defaultColumnPinning,
   filterSchema,
   queryOptions,
   hasCustomPagination,
@@ -722,10 +770,13 @@ function RemoteTableQuery({
     (column) => column.kind === "select",
   );
 
-  const sort = (search.sort ?? manifest.defaults?.sort) as
-    | { id: string; desc: boolean }
-    | null
-    | undefined;
+  // The state's own sort (one, or a list under `multiSort`), else the
+  // manifest's default.
+  const stateSorting = toSortList(search.sort);
+  const sorting =
+    stateSorting.length > 0
+      ? stateSorting
+      : toSortList(manifest.defaults?.sort);
 
   // Only auth failures replace the table: any other row error keeps the
   // previous behaviour, but a missing token is not something a retry or a
@@ -744,7 +795,7 @@ function RemoteTableQuery({
       data={flatData}
       filterFields={dynamicFilterFields}
       defaultColumnFilters={defaultColumnFilters}
-      defaultColumnSorting={sort ? [sort] : undefined}
+      defaultColumnSorting={sorting.length > 0 ? sorting : undefined}
       // Restores the open row from a shared link. Only where the selection
       // *is* the open row: with a select column the sheet reads `uuid` itself,
       // and seeding the selection would tick that row's checkbox instead.
@@ -754,6 +805,7 @@ function RemoteTableQuery({
           : undefined
       }
       defaultColumnVisibility={defaultColumnVisibility}
+      defaultColumnPinning={defaultColumnPinning}
       // A count the server said it does not compute is left undefined rather
       // than rendered as a confident zero.
       totalRows={

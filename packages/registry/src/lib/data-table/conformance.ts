@@ -1,5 +1,9 @@
 import {
+  escapeOperatorText,
+  FILTER_ENCODING,
+  FILTER_OPERATOR_ENCODING,
   isContractValid,
+  SORT_LIST_ENCODING,
   validateListResponse,
   type ContractIssue,
 } from "./contract";
@@ -44,12 +48,17 @@ export type ConformanceManifest = {
     filterRowCount?: boolean;
     chart?: boolean;
     backwardPagination?: boolean;
+    /** Spec 0.1.0: the filter operators the endpoint understands. */
+    filterOperators?: readonly string[];
+    /** Spec 0.1.0: `sort` may be a list of several columns. */
+    multiSort?: boolean;
   };
   schema: {
     columns: readonly {
       key: string;
       /** `"timestamp"` marks a column the cursor may run along. */
       kind?: string;
+      sortable?: boolean;
       filter?: { type?: string } | null;
     }[];
   };
@@ -92,6 +101,9 @@ export type EndpointConformanceOptions = {
 };
 
 export const DEFAULT_CONFORMANCE_TIMEOUT_MS = 30_000;
+
+/** The filter operators `runEndpointConformance` sends a request for. */
+const PROBED_OPERATORS: readonly string[] = ["not", "gte", "lt"];
 
 function record(
   checks: ConformanceCheck[],
@@ -496,7 +508,246 @@ export async function runEndpointConformance(
     }
   }
 
-  // ── 8. An unknown parameter does not break the endpoint ──────────────────
+  // ── 8. Filter operators, when claimed ────────────────────────────────────
+  //
+  // Nothing is recorded for an endpoint that declares none: it has nothing to
+  // hold itself to, and the report of a 0.0.x endpoint stays what it was.
+
+  const operators = manifest.capabilities.filterOperators ?? [];
+  const sample = Array.isArray(first.data) ? first.data[0] : undefined;
+  const baseCount = first.meta?.filterRowCount;
+  const countOf = (payload: unknown): unknown =>
+    isRecord(payload) && isRecord(payload.meta)
+      ? payload.meta.filterRowCount
+      : undefined;
+  const rowsOf = (payload: unknown): unknown[] =>
+    isRecord(payload) && Array.isArray(payload.data) ? payload.data : [];
+  const { prefixes } = FILTER_OPERATOR_ENCODING;
+  const encode = (key: string, prefix: string, value: string) =>
+    `size=${size}&${encodeURIComponent(key)}=${encodeURIComponent(
+      `${prefix}${escapeOperatorText(value)}`,
+    )}`;
+
+  if (operators.includes("not")) {
+    const description = "`!` returns the rows the plain filter does not";
+    // A checkbox column whose cell in the first row is one plain value.
+    const probe = manifest.schema.columns
+      .filter((column) => column.filter?.type === "checkbox")
+      .map((column) => ({
+        key: column.key,
+        cell: sample === undefined ? undefined : readPath(sample, column.key),
+      }))
+      .find(
+        ({ cell }) =>
+          (typeof cell === "string" ||
+            typeof cell === "number" ||
+            typeof cell === "boolean") &&
+          String(cell) !== "" &&
+          !String(cell).includes(FILTER_ENCODING.array),
+      );
+    if (!probe) {
+      record(
+        checks,
+        skip(
+          "operator-not",
+          description,
+          "no row with a single value in a checkbox column to negate",
+        ),
+      );
+    } else {
+      const value = String(probe.cell);
+      const plain = await get(encode(probe.key, "", value));
+      const negated = await get(encode(probe.key, prefixes.not, value));
+      const kept = rowsOf(negated.payload).filter(
+        (row) => String(readPath(row, probe.key)) === value,
+      );
+      const [all, matching, rest] = [
+        baseCount,
+        countOf(plain.payload),
+        countOf(negated.payload),
+      ];
+      const error = plain.error ?? negated.error;
+      const miscounted =
+        manifest.capabilities.filterRowCount === true &&
+        typeof all === "number" &&
+        typeof matching === "number" &&
+        typeof rest === "number" &&
+        matching + rest !== all;
+      // The three counts come from three requests, so on a table that is
+      // taking rows they need not add up. Asked again only when they do not:
+      // a total that moved since the first request says nothing either way.
+      const allNow =
+        miscounted && !error
+          ? countOf((await get(`size=${size}`)).payload)
+          : all;
+      record(
+        checks,
+        error
+          ? fail("operator-not", description, error)
+          : kept.length > 0
+            ? fail(
+                "operator-not",
+                description,
+                `?${probe.key}=${prefixes.not}${value} returned ${kept.length} row(s) whose ${probe.key} is ${JSON.stringify(value)}`,
+              )
+            : !miscounted
+              ? pass("operator-not", description)
+              : typeof allNow === "number" && allNow !== all
+                ? {
+                    ...pass("operator-not", description),
+                    detail: `the row count moved from ${String(all)} to ${String(allNow)} during the probe, so the counts were not compared`,
+                  }
+                : fail(
+                    "operator-not",
+                    description,
+                    `${String(matching)} row(s) match ${probe.key}=${value} and ${String(rest)} match its negation, but there are ${String(all)} in total: a negation is the exact complement, rows with no value included`,
+                  ),
+      );
+    }
+  }
+
+  if (operators.includes("gte") || operators.includes("lt")) {
+    const description = "`>=` and `<` compare against one number";
+    const probe = manifest.schema.columns
+      .filter(
+        (column) =>
+          column.filter?.type === "slider" ||
+          (column.filter?.type === "input" && column.kind === "number"),
+      )
+      .flatMap((column) => {
+        const cell =
+          sample === undefined ? undefined : readPath(sample, column.key);
+        return typeof cell === "number" && cell >= 0
+          ? [{ key: column.key, bound: cell }]
+          : [];
+      })[0];
+    if (!probe) {
+      record(
+        checks,
+        skip(
+          "operator-compare",
+          description,
+          "no row with a number in a slider or number input column to compare",
+        ),
+      );
+    } else {
+      const { bound } = probe;
+      const wrong: string[] = [];
+      let error: string | undefined;
+      for (const [name, holds] of [
+        ["gte", (cell: number) => cell >= bound],
+        ["lt", (cell: number) => cell < bound],
+      ] as const) {
+        if (!operators.includes(name)) continue;
+        const response = await get(
+          encode(probe.key, prefixes[name], String(bound)),
+        );
+        error ??= response.error;
+        const broken = rowsOf(response.payload).filter((row) => {
+          const cell = readPath(row, probe.key);
+          return typeof cell !== "number" || !holds(cell);
+        });
+        if (broken.length > 0) {
+          wrong.push(
+            `?${probe.key}=${prefixes[name]}${bound} returned ${broken.length} row(s) that do not satisfy it`,
+          );
+        }
+      }
+      record(
+        checks,
+        error
+          ? fail("operator-compare", description, error)
+          : wrong.length > 0
+            ? fail("operator-compare", description, wrong.join("; "))
+            : pass("operator-compare", description),
+      );
+    }
+  }
+
+  // Only `not` on a checkbox column, `>=` and `<` are probed above. Said in
+  // the report, so that a pass is not read as covering every declared name.
+  const unprobed = operators.filter((name) => !PROBED_OPERATORS.includes(name));
+  if (unprobed.length > 0) {
+    record(
+      checks,
+      skip(
+        "operators-unprobed",
+        "probes every declared filter operator",
+        `not probed: ${unprobed.join(", ")}. This kit checks \`not\` on a checkbox column, \`gte\` and \`lt\`; the filter corpus (lib/filters/testing/conformance.ts) covers the rest`,
+      ),
+    );
+  }
+
+  // ── 9. A sort on several columns, when claimed ───────────────────────────
+  //
+  // Like the operators, nothing is recorded for an endpoint that does not
+  // declare it. What a list must do cannot be read off the rows alone: an
+  // endpoint that pages by a timestamp cursor orders by the cursor first, so
+  // the page is not globally ordered by the list. What can be held is that the
+  // list is split at all. An endpoint that does not split it takes
+  // `a.asc,b.desc` for one unknown column and stops sorting, so the first
+  // entry must order the page exactly as the same sort sent alone does: the
+  // second entry only moves rows the first one left tied.
+  //
+  // That is all this proves. An endpoint that splits the list and then orders
+  // by its first entry alone passes too. Holding the second entry to the rows
+  // the first left tied would fail a conforming endpoint: one that orders by
+  // its cursor first decides those ties by the cursor, and which column that
+  // is cannot be told from outside.
+
+  if (manifest.capabilities.multiSort) {
+    const description = "splits a `sort` list into its entries";
+    // A timestamp column is likely the cursor, which leads the order anyway:
+    // it makes the weaker first entry.
+    const sortable = manifest.schema.columns
+      .filter((column) => column.sortable)
+      .sort(
+        (a, b) =>
+          Number(a.kind === "timestamp") - Number(b.kind === "timestamp"),
+      );
+    const [primary, secondary] = sortable;
+    if (!primary || !secondary) {
+      record(
+        checks,
+        skip("multi-sort", description, "fewer than two sortable columns"),
+      );
+    } else {
+      const single = `${primary.key}${FILTER_ENCODING.sort}asc`;
+      const list = `${single}${SORT_LIST_ENCODING.delimiter}${secondary.key}${FILTER_ENCODING.sort}desc`;
+      const cells = (payload: unknown) =>
+        JSON.stringify(
+          rowsOf(payload).map((row) => readPath(row, primary.key)),
+        );
+      const alone = await get(
+        `size=${size}&sort=${encodeURIComponent(single)}`,
+      );
+      const listed = await get(`size=${size}&sort=${encodeURIComponent(list)}`);
+      const error = alone.error ?? listed.error;
+      record(
+        checks,
+        error
+          ? fail("multi-sort", description, error)
+          : !isContractValid(validateListResponse(listed.payload))
+            ? fail(
+                "multi-sort",
+                description,
+                `the response to ?sort=${list} does not match the contract`,
+              )
+            : cells(alone.payload) !== cells(listed.payload)
+              ? fail(
+                  "multi-sort",
+                  description,
+                  `?sort=${list} does not order ${JSON.stringify(primary.key)} as ?sort=${single} does: the list is not read entry by entry`,
+                )
+              : {
+                  ...pass("multi-sort", description),
+                  detail: `?sort=${list} orders ${JSON.stringify(primary.key)} as ?sort=${single} does; the order ${JSON.stringify(secondary.key)} gives the rows it left tied is not checked`,
+                },
+      );
+    }
+  }
+
+  // ── 10. An unknown parameter does not break the endpoint ─────────────────
 
   const noisy = await get(`size=${size}&__dtf_unknown_param=1`);
   record(

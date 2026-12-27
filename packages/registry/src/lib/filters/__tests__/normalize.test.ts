@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isActive, normalize } from "../normalize";
+import { FILTER_OPERATORS } from "../../delimiters";
+import { filterOperatorsFor, isActive, normalize } from "../normalize";
 import type { ColKind, FilterOp, FilterSpec, FilterType } from "../types";
 
 // ── Exhaustiveness anchors ──────────────────────────────────────────────────
@@ -784,5 +785,171 @@ describe("normalize — total function", () => {
     expect(
       normalize({ key: "timing.dns", type: "input", kind: "string" }, "x"),
     ).toEqual({ op: "substring", key: "timing.dns", value: "x" });
+  });
+});
+
+// ── Operators (spec 0.1.0) ──────────────────────────────────────────────────
+
+describe("normalize — operators", () => {
+  const op = (operator: string, value: unknown) => ({ operator, value });
+
+  it("a plain value is what it was before operators existed", () => {
+    expect(normalize(spec("input", "string"), "!foo")).toEqual({
+      op: "substring",
+      key: "col",
+      value: "!foo",
+    });
+    expect(normalize(spec("checkbox", "enum"), ["!error"])).toEqual({
+      op: "oneOf",
+      key: "col",
+      values: ["!error"],
+    });
+  });
+
+  it("not on a checkbox wraps oneOf, or overlaps for an array column", () => {
+    expect(normalize(spec("checkbox", "enum"), op("not", ["a", "b"]))).toEqual({
+      op: "not",
+      key: "col",
+      of: { op: "oneOf", key: "col", values: ["a", "b"] },
+    });
+    expect(normalize(spec("checkbox", "number"), op("not", ["200"]))).toEqual({
+      op: "not",
+      key: "col",
+      of: { op: "oneOf", key: "col", values: [200] },
+    });
+    expect(
+      normalize(
+        { key: "col", type: "checkbox", kind: "array", itemKind: "enum" },
+        op("not", "ams"),
+      ),
+    ).toEqual({
+      op: "not",
+      key: "col",
+      of: { op: "overlaps", key: "col", values: ["ams"] },
+    });
+  });
+
+  it("not on a string input is 'does not contain'", () => {
+    expect(normalize(spec("input", "string"), op("not", "foo"))).toEqual({
+      op: "not",
+      key: "col",
+      of: { op: "substring", key: "col", value: "foo" },
+    });
+  });
+
+  it("not on a number input is 'not equal'", () => {
+    expect(normalize(spec("input", "number"), op("not", "5"))).toEqual({
+      op: "not",
+      key: "col",
+      of: { op: "equals", key: "col", value: 5 },
+    });
+  });
+
+  it("is / isNot on a string input are an exact match", () => {
+    expect(normalize(spec("input", "string"), op("is", "foo"))).toEqual({
+      op: "equals",
+      key: "col",
+      value: "foo",
+    });
+    expect(normalize(spec("input", "string"), op("isNot", "foo"))).toEqual({
+      op: "not",
+      key: "col",
+      of: { op: "equals", key: "col", value: "foo" },
+    });
+  });
+
+  it.each(["gt", "gte", "lt", "lte"] as const)(
+    "%s on a number input and on a slider is a comparison",
+    (cmp) => {
+      expect(normalize(spec("input", "number"), op(cmp, "500"))).toEqual({
+        op: "compare",
+        key: "col",
+        cmp,
+        value: 500,
+      });
+      expect(normalize(spec("slider", "number"), op(cmp, 500))).toEqual({
+        op: "compare",
+        key: "col",
+        cmp,
+        value: 500,
+      });
+      // a slider value that arrived as a list: the first bound is the number
+      expect(normalize(spec("slider", "number"), op(cmp, [500]))).toEqual({
+        op: "compare",
+        key: "col",
+        cmp,
+        value: 500,
+      });
+    },
+  );
+
+  it("a comparison takes exactly one number", () => {
+    for (const type of [spec("slider", "number"), spec("input", "number")]) {
+      // the second number used to be dropped and the first compared
+      expect(normalize(type, op("gte", [100, 500]))).toBeNull();
+      expect(normalize(type, op("gte", []))).toBeNull();
+      expect(normalize(type, op("gte", [-5]))).toMatchObject({ value: -5 });
+    }
+  });
+
+  it("an operator the filter type does not take is not a filter", () => {
+    const wrong: [FilterType, ColKind, string, unknown][] = [
+      ["checkbox", "enum", "gt", ["a"]],
+      ["checkbox", "enum", "is", ["a"]],
+      ["input", "string", "gt", "5"],
+      ["input", "number", "is", 5],
+      ["input", "number", "isNot", 5],
+      ["slider", "number", "not", [1, 2]],
+      ["slider", "number", "is", 1],
+      ["timerange", "timestamp", "not", [new Date(0)]],
+      ["timerange", "timestamp", "gt", new Date(0)],
+    ];
+    for (const [type, kind, operator, value] of wrong) {
+      expect(
+        normalize(spec(type, kind), op(operator, value)),
+        `${type}:${kind} ${operator}`,
+      ).toBeNull();
+    }
+  });
+
+  it("filterOperatorsFor lists exactly what normalize accepts", () => {
+    const value: Record<FilterType, unknown> = {
+      input: "5",
+      checkbox: ["5"],
+      slider: [5],
+      timerange: [new Date(0)],
+    };
+    for (const type of ALL_TYPES) {
+      for (const kind of ["string", "number"] as const) {
+        const allowed = filterOperatorsFor({ type, kind });
+        for (const operator of FILTER_OPERATORS) {
+          const result = normalize(spec(type, kind), op(operator, value[type]));
+          expect(result !== null, `${type}:${kind} ${operator}`).toBe(
+            allowed.includes(operator),
+          );
+        }
+      }
+    }
+  });
+
+  it("the value under an operator decides whether the filter is active", () => {
+    expect(isActive(op("not", []))).toBe(false);
+    expect(isActive(op("not", ""))).toBe(false);
+    expect(isActive(op("gt", null))).toBe(false);
+    expect(isActive(op("not", ["a"]))).toBe(true);
+    expect(normalize(spec("checkbox", "enum"), op("not", []))).toBeNull();
+    expect(normalize(spec("input", "string"), op("is", ""))).toBeNull();
+  });
+
+  it("an uncoercible value under an operator returns null", () => {
+    expect(normalize(spec("slider", "number"), op("gt", "abc"))).toBeNull();
+    expect(normalize(spec("checkbox", "number"), op("not", ["x"]))).toBeNull();
+  });
+
+  it("an object that is not an operator value is still not a filter", () => {
+    expect(
+      normalize(spec("input", "string"), { operator: "nope", value: "a" }),
+    ).toBeNull();
+    expect(normalize(spec("input", "string"), { operator: "not" })).toBeNull();
   });
 });

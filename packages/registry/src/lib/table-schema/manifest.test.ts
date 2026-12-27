@@ -9,6 +9,7 @@ import {
   fetchTableManifest,
   isSupportedManifestVersion,
   isValidHeaderName,
+  lowestManifestVersion,
   MANIFEST_LIMITS,
   manifestETag,
   MAX_SEMVER_COMPONENT_DIGITS,
@@ -50,7 +51,7 @@ describe("createTableManifest", () => {
       schema: tableSchema,
       primaryKey: "uuid",
     });
-    expect(result.version).toBe(TABLE_MANIFEST_VERSION);
+    expect(result.version).toBe("0.0.1");
     expect(result.schema.columns.map((c) => c.key)).toEqual([
       "uuid",
       "level",
@@ -283,6 +284,246 @@ describe("parseTableManifest", () => {
     expect(parsed.capabilities.facets).toBe(false);
     expect(parsed.capabilities.chart).toBe(false);
     expect(parsed.capabilities.totalRowCount).toBe(true);
+  });
+
+  describe("capabilities.filterOperators", () => {
+    const withOperators = (
+      filterOperators: unknown,
+      version: unknown = TABLE_MANIFEST_VERSION,
+      onWarning?: (message: string) => void,
+    ) =>
+      parseTableManifest(
+        {
+          ...manifest(),
+          version,
+          capabilities: { facets: true, filterOperators },
+        },
+        { onWarning },
+      ).capabilities;
+
+    it("is absent unless the endpoint declares it", () => {
+      expect(
+        createTableManifest({ schema: tableSchema, primaryKey: "uuid" }),
+      ).not.toHaveProperty("capabilities.filterOperators");
+      expect(parseTableManifest(manifest()).capabilities).not.toHaveProperty(
+        "filterOperators",
+      );
+      expect(withOperators("not")).not.toHaveProperty("filterOperators");
+    });
+
+    it("is carried by createTableManifest and read back", () => {
+      const created = createTableManifest({
+        schema: tableSchema,
+        primaryKey: "uuid",
+        capabilities: { filterOperators: ["not", "gte"] },
+      });
+      expect(created.capabilities.filterOperators).toEqual(["not", "gte"]);
+      expect(parseTableManifest(created).capabilities.filterOperators).toEqual([
+        "not",
+        "gte",
+      ]);
+    });
+
+    it("drops names it does not know, and duplicates", () => {
+      expect(
+        withOperators(["not", "regex", 7, null, "gt", "not", "toString"])
+          .filterOperators,
+      ).toEqual(["not", "gt"]);
+      expect(withOperators([]).filterOperators).toEqual([]);
+    });
+
+    it("warns about what it dropped, and still reads the rest", () => {
+      const warnings: string[] = [];
+      const warn = (message: string) => warnings.push(message);
+
+      expect(
+        withOperators(["not", "regex", 7], undefined, warn).filterOperators,
+      ).toEqual(["not"]);
+      expect(warnings).toEqual([expect.stringContaining('"regex", 7')]);
+
+      warnings.length = 0;
+      expect(
+        withOperators(["not", "gt", "not"], undefined, warn).filterOperators,
+      ).toEqual(["not", "gt"]);
+      expect(warnings).toEqual([expect.stringContaining("repeated")]);
+
+      warnings.length = 0;
+      expect(withOperators("not", undefined, warn)).not.toHaveProperty(
+        "filterOperators",
+      );
+      expect(warnings).toEqual([expect.stringContaining("not a list")]);
+    });
+
+    it("does not warn about a clean list, or on a manifest that predates it", () => {
+      const warn = vi.fn();
+      withOperators(["not", "gte"], undefined, warn);
+      withOperators([], undefined, warn);
+      withOperators(["regex", "not", "not"], "0.0.1", warn);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("is refused by createTableManifest when a name is not an operator", () => {
+      expect(() =>
+        createTableManifest({
+          schema: tableSchema,
+          primaryKey: "uuid",
+          capabilities: {
+            filterOperators: ["not", "regex"] as unknown as ["not"],
+          },
+        }),
+      ).toThrow(TableManifestError);
+      expect(() =>
+        createTableManifest({
+          schema: tableSchema,
+          primaryKey: "uuid",
+          capabilities: {
+            filterOperators: ["toString"] as unknown as ["not"],
+          },
+        }),
+      ).toThrow(/"toString", which is not a filter operator/);
+    });
+
+    it("is written once per name by createTableManifest", () => {
+      expect(
+        createTableManifest({
+          schema: tableSchema,
+          primaryKey: "uuid",
+          capabilities: { filterOperators: ["not", "gte", "not"] },
+        }).capabilities.filterOperators,
+      ).toEqual(["not", "gte"]);
+    });
+
+    it.each(["0.0.1", "0.0.9", 1])(
+      "is not read from a %j manifest, where the field meant nothing",
+      (version) => {
+        expect(withOperators(["not"], version)).not.toHaveProperty(
+          "filterOperators",
+        );
+      },
+    );
+
+    it("is not read from a manifest with no version, which predates it", () => {
+      const { version: _version, ...rest } = manifest();
+      expect(
+        parseTableManifest({
+          ...rest,
+          capabilities: { facets: true, filterOperators: ["not"] },
+        }).capabilities,
+      ).not.toHaveProperty("filterOperators");
+    });
+
+    it.each(["0.1.0", "0.1.3"])("is read from a %j manifest", (version) => {
+      expect(withOperators(["not"], version).filterOperators).toEqual(["not"]);
+    });
+  });
+
+  describe("capabilities.multiSort", () => {
+    const withMultiSort = (
+      multiSort: unknown,
+      version: unknown = TABLE_MANIFEST_VERSION,
+      onWarning?: (message: string) => void,
+    ) =>
+      parseTableManifest(
+        {
+          ...manifest(),
+          version,
+          capabilities: { facets: true, multiSort },
+        },
+        { onWarning },
+      ).capabilities;
+    const commaKey = createTableSchema({
+      id: col.string().label("ID"),
+      "a,b": col.number().label("A, B").sortable(),
+    });
+
+    it("is absent unless the endpoint declares it", () => {
+      expect(
+        createTableManifest({ schema: tableSchema, primaryKey: "uuid" }),
+      ).not.toHaveProperty("capabilities.multiSort");
+      expect(parseTableManifest(manifest()).capabilities).not.toHaveProperty(
+        "multiSort",
+      );
+      expect(withMultiSort(false)).not.toHaveProperty("multiSort");
+      expect(withMultiSort("yes")).not.toHaveProperty("multiSort");
+    });
+
+    it("warns when it is not a boolean, and only then", () => {
+      const warn = vi.fn();
+      withMultiSort(true, undefined, warn);
+      withMultiSort(false, undefined, warn);
+      withMultiSort("yes", "0.0.1", warn);
+      expect(warn).not.toHaveBeenCalled();
+
+      expect(withMultiSort("yes", undefined, warn)).not.toHaveProperty(
+        "multiSort",
+      );
+      expect(warn.mock.calls).toEqual([
+        [expect.stringContaining("multiSort: it is not a boolean")],
+      ]);
+    });
+
+    it("is carried by createTableManifest and read back", () => {
+      const created = createTableManifest({
+        schema: tableSchema,
+        primaryKey: "uuid",
+        capabilities: { multiSort: true },
+      });
+      expect(created.capabilities.multiSort).toBe(true);
+      expect(parseTableManifest(created).capabilities.multiSort).toBe(true);
+    });
+
+    it.each(["0.0.1", "0.0.9", 1])(
+      "is not read from a %j manifest, where the field meant nothing",
+      (version) => {
+        expect(withMultiSort(true, version)).not.toHaveProperty("multiSort");
+      },
+    );
+
+    it("is not read from a manifest with no version, which predates it", () => {
+      const { version: _version, ...rest } = manifest();
+      expect(
+        parseTableManifest({
+          ...rest,
+          capabilities: { facets: true, multiSort: true },
+        }).capabilities,
+      ).not.toHaveProperty("multiSort");
+    });
+
+    it.each(["0.1.0", "0.1.3"])("is read from a %j manifest", (version) => {
+      expect(withMultiSort(true, version).multiSort).toBe(true);
+    });
+
+    // `?sort=a,b.desc,c.asc` cannot say whether `a,b` is one column or two.
+    it("is refused by createTableManifest when a sortable key has a comma", () => {
+      expect(() =>
+        createTableManifest({
+          schema: commaKey,
+          primaryKey: "id",
+          capabilities: { multiSort: true },
+        }),
+      ).toThrow(/multiSort needs sortable column keys without ","/);
+      // Without the flag the key is fine: a single sort is never split.
+      expect(() =>
+        createTableManifest({ schema: commaKey, primaryKey: "id" }),
+      ).not.toThrow();
+    });
+
+    it("is read as undeclared when a sortable key has a comma", () => {
+      const warnings: string[] = [];
+      const parsed = parseTableManifest(
+        {
+          version: "0.1.0",
+          schema: commaKey.toJSON(),
+          primaryKey: "id",
+          capabilities: { multiSort: true },
+        },
+        { onWarning: (message) => warnings.push(message) },
+      );
+      expect(parsed.capabilities).not.toHaveProperty("multiSort");
+      expect(warnings).toEqual([
+        expect.stringContaining("Ignored capabilities.multiSort"),
+      ]);
+    });
   });
 
   it("keeps facetedColumns as strings only", () => {
@@ -697,12 +938,60 @@ describe("manifest version", () => {
     );
   });
 
-  it("starts at 0.0.1", () => {
-    expect(TABLE_MANIFEST_VERSION).toBe("0.0.1");
-    expect(manifest().version).toBe("0.0.1");
+  it("is 0.1.0", () => {
+    expect(TABLE_MANIFEST_VERSION).toBe("0.1.0");
   });
 
-  it.each(["0.0.1", "0.0.2", "0.0.9", "0.0.0"])(
+  // An endpoint is upgraded before its clients, and a 0.0.x client refuses a
+  // 0.1.0 manifest: only a manifest that needs 0.1.0 may carry it.
+  describe("the version a created manifest carries", () => {
+    const created = (
+      capabilities?: Parameters<typeof lowestManifestVersion>[0],
+    ) =>
+      createTableManifest({
+        schema: tableSchema,
+        primaryKey: "uuid",
+        capabilities: { facets: true, ...capabilities },
+      });
+
+    it.each([
+      ["no capability", undefined],
+      ["an empty operator list", { filterOperators: [] }],
+      ["multiSort: false", { multiSort: false }],
+    ] as const)("is 0.0.1 with %s", (_name, capabilities) => {
+      const manifest = created(capabilities);
+      expect(manifest.version).toBe("0.0.1");
+      // Which is what an installed 0.0.1 client still reads.
+      expect(isSupportedManifestVersion(manifest.version, "0.0.1")).toBe(true);
+    });
+
+    it.each([
+      ["a filter operator", { filterOperators: ["not"] }],
+      ["multiSort", { multiSort: true }],
+      ["both", { filterOperators: ["gte"], multiSort: true }],
+    ] as const)("is 0.1.0 with %s", (_name, capabilities) => {
+      const manifest = created(capabilities);
+      expect(manifest.version).toBe("0.1.0");
+      expect(isSupportedManifestVersion(manifest.version, "0.0.1")).toBe(false);
+      expect(parseTableManifest(manifest).capabilities).toMatchObject(
+        capabilities,
+      );
+    });
+
+    it("is what lowestManifestVersion says", () => {
+      expect(lowestManifestVersion({})).toBe("0.0.1");
+      expect(lowestManifestVersion({ filterOperators: [] })).toBe("0.0.1");
+      expect(lowestManifestVersion({ multiSort: false })).toBe("0.0.1");
+      expect(lowestManifestVersion({ filterOperators: ["is"] })).toBe(
+        TABLE_MANIFEST_VERSION,
+      );
+      expect(lowestManifestVersion({ multiSort: true })).toBe(
+        TABLE_MANIFEST_VERSION,
+      );
+    });
+  });
+
+  it.each(["0.0.1", "0.0.2", "0.0.9", "0.0.0", "0.1.0", "0.1.7"])(
     "reads version %j, which shares this build's major and 0.x minor",
     (version) => {
       expect(parseTableManifest({ ...manifest(), version }).version).toBe(
@@ -712,7 +1001,7 @@ describe("manifest version", () => {
   );
 
   it.each([
-    "0.1.0",
+    "0.2.0",
     "1.0.0",
     "1",
     "abc",
@@ -735,9 +1024,9 @@ describe("manifest version", () => {
 
   it("says which versions this build reads when it rejects one", () => {
     expect(() =>
-      parseTableManifest({ ...manifest(), version: "0.1.0" }),
+      parseTableManifest({ ...manifest(), version: "0.2.0" }),
     ).toThrow(
-      'Unknown manifest version "0.1.0". This build implements spec 0.0.1 and reads versions 0.0.x, the legacy number 1, or no version.',
+      'Unknown manifest version "0.2.0". This build implements spec 0.1.0 and reads versions 0.0.x to 0.1.x, the legacy number 1, or no version.',
     );
   });
 
@@ -795,7 +1084,8 @@ describe("isSupportedManifestVersion", () => {
   it("defaults to the version this build implements", () => {
     expect(isSupportedManifestVersion(TABLE_MANIFEST_VERSION)).toBe(true);
     expect(isSupportedManifestVersion("0.0.2")).toBe(true);
-    expect(isSupportedManifestVersion("0.1.0")).toBe(false);
+    expect(isSupportedManifestVersion("0.1.0")).toBe(true);
+    expect(isSupportedManifestVersion("0.2.0")).toBe(false);
   });
 
   it.each([

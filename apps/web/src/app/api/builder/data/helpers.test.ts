@@ -329,6 +329,36 @@ describe("sortGenericData", () => {
     expect(result.map((r) => r.latency)).toEqual([null, undefined, 50, 100]);
   });
 
+  it("orders by every sort of a list, the first being the primary", () => {
+    const rows = [
+      { id: "a", status: 200, latency: 30 },
+      { id: "b", status: 500, latency: 10 },
+      { id: "c", status: 200, latency: 10 },
+      { id: "d", status: 500, latency: 30 },
+    ];
+    const ids = (sort: Parameters<typeof sortGenericData>[1]) =>
+      sortGenericData(rows, sort)
+        .map((row) => row.id)
+        .join("");
+    expect(
+      ids([
+        { id: "status", desc: true },
+        { id: "latency", desc: false },
+      ]),
+    ).toBe("bdca");
+    expect(
+      ids([
+        { id: "latency", desc: false },
+        { id: "status", desc: false },
+      ]),
+    ).toBe("cbad");
+    // A list of one is the single sort, and an empty one is no sort.
+    expect(ids([{ id: "latency", desc: true }])).toBe(
+      ids({ id: "latency", desc: true }),
+    );
+    expect(ids([])).toBe("abcd");
+  });
+
   it("handles nullish values (pushed to end descending)", () => {
     const dataWithNull = [
       { latency: null },

@@ -209,3 +209,82 @@ describe("parseAIResponse", () => {
     });
   });
 });
+
+describe("parseAIResponse — operators", () => {
+  const ALL = ["not", "is", "isNot", "gt", "gte", "lt", "lte"] as const;
+  const response = {
+    level: { operator: "not", value: ["error", "nope"] },
+    host: { operator: "isNot", value: "api" },
+    latency: { operator: "gte", value: 99999 },
+    status: { operator: "lt", value: 500 },
+  };
+
+  it("drops operator values unless operators are enabled", () => {
+    expect(parseAIResponse(schema, response)).toBeNull();
+    expect(parseAIResponse(schema, response, { operators: [] })).toBeNull();
+    expect(parseAIResponse(schema, { ...response, regions: ["ams"] })).toEqual({
+      regions: ["ams"],
+    });
+  });
+
+  it("keeps the operator and validates the value under it", () => {
+    expect(parseAIResponse(schema, response, { operators: ALL })).toEqual({
+      // "nope" is not a level
+      level: { operator: "not", value: ["error"] },
+      host: { operator: "isNot", value: "api" },
+      // one number, in the filter state's shape, and not clamped to the
+      // slider's max: `lt 99999` clamped to 5000 would stop matching 5000
+      latency: { operator: "gte", value: [99999] },
+      status: { operator: "lt", value: 500 },
+    });
+  });
+
+  it("reads a slider comparison as a list of one number", () => {
+    const latency = (value: unknown) =>
+      parseAIResponse(
+        schema,
+        { latency: { operator: "lt", value } },
+        { operators: ALL },
+      );
+    // the shape the output schema asks for
+    expect(latency([500])).toEqual({
+      latency: { operator: "lt", value: [500] },
+    });
+    // a model that sends the bare number is still understood
+    expect(latency(500)).toEqual({ latency: { operator: "lt", value: [500] } });
+    expect(latency(-1)).toEqual({ latency: { operator: "lt", value: [-1] } });
+    // two numbers are a range, not a comparison: not a filter
+    expect(latency([100, 500])).toBeNull();
+    expect(latency([])).toBeNull();
+    expect(latency(["500"])).toBeNull();
+  });
+
+  it("only keeps the operators that are enabled", () => {
+    expect(parseAIResponse(schema, response, { operators: ["not"] })).toEqual({
+      level: { operator: "not", value: ["error"] },
+    });
+  });
+
+  it("drops an operator the filter type does not take, or an empty value", () => {
+    expect(
+      parseAIResponse(
+        schema,
+        {
+          level: { operator: "gt", value: ["error"] },
+          latency: { operator: "not", value: [1, 2] },
+          date: { operator: "gt", value: ["2024-01-01", "2024-01-02"] },
+          host: { operator: "not", value: "" },
+          regions: { operator: "not", value: ["nope"] },
+        },
+        { operators: ALL },
+      ),
+    ).toBeNull();
+  });
+
+  it("still reads plain values the same with operators enabled", () => {
+    const plain = { host: "a", level: ["error"], latency: [100, 500] };
+    expect(parseAIResponse(schema, plain, { operators: ALL })).toEqual(
+      parseAIResponse(schema, plain),
+    );
+  });
+});

@@ -74,3 +74,30 @@ describe("generateAIPrompt", () => {
     expect(prompt).toContain("relative time expressions");
   });
 });
+
+describe("generateAIPrompt — operators", () => {
+  it("says nothing about operators unless they are enabled", () => {
+    const prompt = generateAIPrompt(testSchema.definition);
+    expect(prompt).not.toContain("operator");
+    expect(generateAIPrompt(testSchema.definition, { operators: [] })).toBe(
+      prompt,
+    );
+  });
+
+  it("describes only the enabled operators", () => {
+    const all = generateAIPrompt(testSchema.definition, {
+      operators: ["not", "is", "isNot", "gt", "gte", "lt", "lte"],
+    });
+    expect(all).toContain('"operator"');
+    expect(all).toContain('`"not"`');
+    expect(all).toContain('`"is"` / `"isNot"`');
+    expect(all).toContain('`"gt"`, `"gte"`, `"lt"`, `"lte"`');
+
+    const notOnly = generateAIPrompt(testSchema.definition, {
+      operators: ["not"],
+    });
+    expect(notOnly).toContain('`"not"`');
+    expect(notOnly).not.toContain('`"isNot"`');
+    expect(notOnly).not.toContain('`"gte"`');
+  });
+});

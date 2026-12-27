@@ -15,7 +15,7 @@ faq:
   - question: "How does schema auto-conversion work?"
     answer: "Your existing BYOS field definitions (field.string(), field.number(), field.array(field.stringLiteral(...)), etc.) are automatically converted to Zod schemas, which the MCP SDK then converts to JSON Schema for the tools/list response. Agents see typed filter parameters without any manual schema duplication."
   - question: "How do I paginate results?"
-    answer: "Pagination is cursor-based, using the same fields as your table's UI. Pass cursor (Unix ms timestamp), size (rows per page, default 40), and direction ('next' or 'prev') inside the filters object. To get the next page, use the date of the last row as the cursor. Call with format 'metadata' first to get the total count without fetching rows."
+    answer: "Pagination is cursor-based, using the same fields as your table's UI. Pass cursor (Unix ms timestamp), size (rows per page, default 40), and direction ('next' or 'prev') inside the filters object. To get the next page, pass the result's nextCursor back as cursor (returned when your getData provides one; otherwise use the date of the last row). Call with format 'metadata' first to get the total count without fetching rows."
   - question: "What are common use cases?"
     answer: "Conversational data exploration (ask Claude Desktop or Cursor questions in natural language), monitoring and alerting (agents poll stats for anomalies), post-deploy validation (CI/CD agents check for error spikes), cross-table orchestration (agents query multiple endpoints to answer cross-cutting questions), internal tooling for non-developers (chat-based access to production data), and agent-to-agent pipelines (one agent's output feeds another's input)."
 ---
@@ -76,6 +76,8 @@ const handler = createTableMCPHandler({
   description:
     "Query HTTP request logs with filters for level, method, host, pathname, latency, status, regions, date range, sort, and cursor-based pagination (cursor, size, direction)",
   schema: mcpSchema,
+  // The columns `sort` may name; any other is refused instead of ignored.
+  sortable: ["date", "latency"],
   getData: async ({ filters }) => {
     const totalData = [...mockLive, ...mock];
     const filtered = filterData(totalData, filters);
@@ -91,7 +93,16 @@ const handler = createTableMCPHandler({
       ...row,
       date: row.date.toISOString(),
     }));
-    return { rows, total, facets };
+    // The cursor is a date: it pages the default order only. Under a sort,
+    // leave `nextCursor` out rather than hand out one that pages wrongly.
+    const last = paginated.at(-1);
+    const hasMore = !!last && sorted.some((row) => row.date < last.date);
+    const nextCursor = filters.sort
+      ? undefined
+      : hasMore && last
+        ? last.date.getTime()
+        : null;
+    return { rows, total, facets, nextCursor };
   },
 });
 
@@ -130,6 +141,7 @@ const handler = createTableMCPHandler({
   description:
     "Query HTTP request logs (Drizzle/Postgres) with filters for level, method, host, pathname, latency, status, regions, date range, sort, and cursor-based pagination (cursor, size, direction)",
   schema: mcpSchema,
+  sortable: ["date", "latency"],
   getData: async ({ filters }) => {
     const result = await drizzleHandler.execute(
       filters as Record<string, unknown>,
@@ -157,7 +169,12 @@ const handler = createTableMCPHandler({
       };
     });
 
-    return { rows, total: result.filterRowCount, facets: result.facets };
+    return {
+      rows,
+      total: result.filterRowCount,
+      facets: result.facets,
+      nextCursor: result.nextCursor,
+    };
   },
 });
 
@@ -245,9 +262,14 @@ URL or header value is passed through.
   dropped, as in the remote table.
 - **`sort`** is offered only for columns the manifest marks sortable, `size`
   sets the page size, and `cursor` takes the `nextCursor` of the previous
-  result (a string or a number). When a call leaves out `sort` or `size`, the
+  result (a string or a number). `sort` is one `{ id, desc }`; when the
+  manifest declares `multiSort` it is one or a list of them, the primary
+  first. When a call leaves out `sort` or `size`, the
   manifest's `defaults.sort` / `defaults.size` are sent, as the remote table
   does on first load.
+- **`columns`** is limited to the manifest's column keys, and `facetLimit` is
+  offered when the manifest declares `facets`: see
+  [Keeping results small](#keeping-results-small).
 - **Capabilities are respected.** `format: "metadata"` is offered only when the
   manifest declares `facets` (and is limited to `facetedColumns` when listed),
   and `total` / `totalRowCount` appear only when the endpoint declares
@@ -282,17 +304,20 @@ cached.
 | `description` | `string`                 | —              | Tool description (shown to agents)                                                    |
 | `getData`     | `(opts) => Promise<...>` | —              | Data source function                                                                  |
 | `name`        | `string`                 | `"data-table"` | MCP server name in `serverInfo`                                                       |
+| `sortable`    | `string[]`               | —              | The columns `sort` may name. See [Sortable columns](#sortable-columns)                |
 | `viewUrl`     | `string`                 | —              | Absolute URL of the page that shows this table. Enables [shared views](#shared-views) |
 
 ## The `query_table` Tool
 
 The handler registers a single MCP tool with these parameters:
 
-| Parameter | Type                   | Default  | Description                      |
-| --------- | ---------------------- | -------- | -------------------------------- |
-| `filters` | object (optional)      | `{}`     | Auto-generated from your schema  |
-| `format`  | `"json" \| "metadata"` | `"json"` | Output format                    |
-| `view`    | string (optional)      | —        | A view link. Only with `viewUrl` |
+| Parameter    | Type                   | Default  | Description                      |
+| ------------ | ---------------------- | -------- | -------------------------------- |
+| `filters`    | object (optional)      | `{}`     | Auto-generated from your schema  |
+| `format`     | `"json" \| "metadata"` | `"json"` | Output format                    |
+| `columns`    | string[] (optional)    | all      | Return only these columns        |
+| `facetLimit` | number (optional)      | `20`     | Values per facet in `metadata`   |
+| `view`       | string (optional)      | —        | A view link. Only with `viewUrl` |
 
 ### Pagination & Sorting
 
@@ -305,12 +330,62 @@ With `createTableMCPHandler`, pagination and sorting are part of the `filters` o
 | `direction`  | `"prev" \| "next"` | `"next"` | Pagination direction |
 | `sort`       | `{ id, desc }`     | —        | Sort descriptor      |
 
+A schema that uses `field.multiSort()` takes one `{ id, desc }` or a list of
+them for `sort`, the primary sort first.
+
+#### Sortable columns
+
+A filter schema does not say which columns can be sorted, so by default
+`sort.id` is any string. An agent that misspells a column, or picks one your
+`getData` does not order by, then gets rows in the default order and no error:
+a "top 10 by latency" that is not one. Pass `sortable` and the tool lists
+those columns and refuses any other with `Sortable columns: latency, date`:
+
+```ts
+const handler = createTableMCPHandler({
+  // ...
+  sortable: ["latency", "date"],
+});
+```
+
+With a table schema, derive the list instead of repeating it:
+
+```ts
+import { serializeSchema } from "@/lib/table-schema";
+
+const sortable = serializeSchema(tableSchema.definition)
+  .columns.filter((column) => column.sortable)
+  .map((column) => column.key);
+```
+
+`createTableMCPHandlerFromManifest` does this on its own, from the columns the
+manifest marks sortable.
+
+#### `nextCursor`
+
+Return `nextCursor` from `getData` and every `json` result carries it: the
+value the next call passes as its cursor, or `null` on the last page. The agent
+then pages without knowing which column the cursor is made from. Leave it out
+and results have no `nextCursor`, as before.
+
+```ts
+getData: async ({ filters }) => {
+  // ...
+  return { rows, total, facets, nextCursor: hasMore ? lastRow.date.getTime() : null };
+},
+```
+
+Only hand out a cursor that pages the order the rows came in. A date cursor
+under a sort by latency skips and repeats rows; leave `nextCursor` out there,
+since `null` tells the agent it has seen everything.
+
 ### Output formats
 
-**`json`** — returns rows with total count:
+**`json`** — returns rows with total count, and `nextCursor` when the data
+source provides one:
 
 ```json
-{ "rows": [...], "total": 1234 }
+{ "rows": [...], "total": 1234, "nextCursor": 1766800000000 }
 ```
 
 **`metadata`** — returns total count and facet metadata (no rows):
@@ -319,10 +394,52 @@ With `createTableMCPHandler`, pagination and sorting are part of the `filters` o
 {
   "total": 1234,
   "facets": {
-    "level": { "rows": [{ "value": "error", "total": 42 }], "total": 1234 }
+    "level": {
+      "rows": [{ "value": "error", "total": 42 }],
+      "total": 1234,
+      "distinct": 1
+    }
   }
 }
 ```
+
+### Keeping results small
+
+Everything a tool returns is read by a model and paid for in tokens, so the
+result is cut to what the call asked for.
+
+- **`columns`** returns only the named columns of each row:
+  `{ "columns": ["date", "latency", "pathname"] }`. A dotted key
+  (`timing.dns`) works whether the row holds it flat or nested. A misspelt
+  name is never a silently empty result. `createTableMCPHandlerFromManifest`
+  knows the table's columns, lists them and refuses any other.
+  `createTableMCPHandler` only has the rows to go by, and they cannot tell a
+  typo from a column that is empty on this page (an optional `message`), so
+  it returns the rows and names what it did not find:
+  `"missingColumns": ["lvl"], "availableColumns": ["level", "host", …]`.
+- **Facets are cut to their most frequent values**, 20 per column unless the
+  call passes `facetLimit`. A facet on an id or a timestamp would otherwise
+  return one entry per row. Each facet reports `distinct`, the number of
+  values it has, and `truncated: true` when some were left out. `total`,
+  `min` and `max` always describe the whole facet.
+
+```json
+{
+  "pathname": {
+    "rows": [{ "value": "/v1/orders", "total": 311 }],
+    "total": 1234,
+    "distinct": 87,
+    "truncated": true
+  }
+}
+```
+
+### Errors an agent can act on
+
+A value a column does not take is answered with the ones it does:
+`Expected a list of: success, warning, error at filters.level`. The same goes
+for `sort` (with `sortable`: `Sortable columns: date, latency`) and, on the
+manifest handler, `columns`.
 
 ## Schema Mapping
 

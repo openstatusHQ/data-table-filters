@@ -41,6 +41,52 @@ describe("opToSql", () => {
     );
   });
 
+  it("compiles `not` as the complement, NULL cells included", () => {
+    expect(
+      opToSql(
+        {
+          op: "not",
+          key: "l",
+          of: { op: "oneOf", key: "l", values: ["error"] },
+        },
+        "level",
+      ).sql,
+    ).toBe("NOT ifNull((`level` IN (unhex('6572726f72'))), 0)");
+    expect(
+      opToSql(
+        { op: "not", key: "n", of: { op: "substring", key: "n", value: "Ab" } },
+        "name",
+      ).sql,
+    ).toBe(
+      "NOT ifNull((positionCaseInsensitiveUTF8(`name`, unhex('4162')) > 0), 0)",
+    );
+    expect(
+      opToSql(
+        { op: "not", key: "p", of: { op: "equals", key: "p", value: 5 } },
+        "port",
+      ).sql,
+    ).toBe("NOT ifNull((`port` = 5), 0)");
+    expect(
+      opToSql(
+        {
+          op: "not",
+          key: "r",
+          of: { op: "overlaps", key: "r", values: ["fra"] },
+        },
+        "regions",
+      ).sql,
+    ).toBe("NOT ifNull((hasAny(`regions`, [unhex('667261')])), 0)");
+  });
+
+  it("compiles each comparison", () => {
+    const compare = (cmp: "gt" | "gte" | "lt" | "lte") =>
+      opToSql({ op: "compare", key: "l", cmp, value: 500 }, "latency").sql;
+    expect(compare("gt")).toBe("`latency` > 500");
+    expect(compare("gte")).toBe("`latency` >= 500");
+    expect(compare("lt")).toBe("`latency` < 500");
+    expect(compare("lte")).toBe("`latency` <= 500");
+  });
+
   it("keeps request values inside their literals", () => {
     const sql = opToSql(
       { op: "oneOf", key: "l", values: ["') OR 1=1 --", "x"] },
@@ -58,6 +104,24 @@ const filters = defineFilters({
 });
 
 describe("buildConditions", () => {
+  it("builds conditions for operator values", () => {
+    expect(
+      buildConditions(
+        filters,
+        {
+          level: { operator: "not", value: ["error"] },
+          latency: { operator: "gte", value: 50 },
+          host: { operator: "is", value: "a" },
+        },
+        { level: "level", latency: "latency", host: "host" },
+      ).map((condition) => condition.sql),
+    ).toEqual([
+      "NOT ifNull((`level` IN (unhex('6572726f72'))), 0)",
+      "`latency` >= 50",
+      "`host` = unhex('61')",
+    ]);
+  });
+
   const mapping = { level: "level", latency: "latency_ms", host: "host" };
 
   it("plans the request's filters through the mapping", () => {

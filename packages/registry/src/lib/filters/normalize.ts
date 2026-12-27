@@ -1,4 +1,11 @@
-import type { ColKind, FilterOp, FilterSpec, Scalar } from "./types";
+import { splitOperator, type FilterOperator } from "../delimiters";
+import type {
+  ColKind,
+  FilterOp,
+  FilterSpec,
+  PlainFilterOp,
+  Scalar,
+} from "./types";
 
 /** Unix ms timestamps are 13-digit numbers (> Sep 2001, < Nov 2286). */
 const UNIX_MS_MIN = 1_000_000_000_000;
@@ -15,6 +22,9 @@ export function isActive(value: unknown): boolean {
   if (typeof value === "string") return value.length > 0;
   if (typeof value === "number") return !Number.isNaN(value);
   if (value instanceof Date) return !Number.isNaN(value.getTime());
+  // `{ operator: "not", value: [] }` filters by nothing, like `[]` does.
+  const { operator, value: inner } = splitOperator(value);
+  if (operator !== null) return isActive(inner);
   if (Array.isArray(value)) {
     // ANY usable member makes the filter active. `normalize` drops the members
     // it cannot use, so requiring all of them to be usable would make one blank
@@ -117,6 +127,29 @@ function endOfDay(date: Date): Date {
 }
 
 /**
+ * The operators a filter of this declared type accepts. This is the table in
+ * the spec: a checkbox can be negated, a text input can be negated or matched
+ * exactly, a number can be negated or compared, a slider can be compared. A
+ * timerange has none.
+ */
+export function filterOperatorsFor(
+  spec: Pick<FilterSpec, "type" | "kind">,
+): readonly FilterOperator[] {
+  switch (spec.type) {
+    case "checkbox":
+      return ["not"];
+    case "input":
+      return spec.kind === "number"
+        ? ["not", "gt", "gte", "lt", "lte"]
+        : ["not", "is", "isNot"];
+    case "slider":
+      return ["gt", "gte", "lt", "lte"];
+    case "timerange":
+      return [];
+  }
+}
+
+/**
  * Turn one declared filter and its value into a canonical op.
  *
  * This is the whole design. Dispatch is on the **declared** `(type, kind)`
@@ -126,11 +159,53 @@ function endOfDay(date: Date): Date {
  * `BETWEEN 200 AND 500` is therefore unrepresentable. Backends never see array
  * length, so length-based dispatch has nowhere to live.
  *
+ * A value may carry an operator, as `{ operator, value }`. The operator is
+ * part of the declaration too: one the declared type does not accept
+ * ({@link filterOperatorsFor}) is not a filter, rather than being dropped and
+ * the value read without it.
+ *
  * Returns `null` when the filter is inactive or the value cannot be coerced
  * into the declared shape.
  */
-export function normalize(spec: FilterSpec, value: unknown): FilterOp | null {
-  if (!isActive(value)) return null;
+export function normalize(spec: FilterSpec, raw: unknown): FilterOp | null {
+  if (!isActive(raw)) return null;
+  const { operator, value } = splitOperator(raw);
+  if (operator === null) return normalizePlain(spec, value);
+  if (!filterOperatorsFor(spec).includes(operator)) return null;
+  const { key } = spec;
+
+  switch (operator) {
+    case "not": {
+      const of = normalizePlain(spec, value);
+      return of === null ? null : { op: "not", key, of };
+    }
+    case "is":
+    case "isNot": {
+      const text = asScalar(Array.isArray(value) ? value[0] : value);
+      if (text === null) return null;
+      const equals = { op: "equals", key, value: String(text) } as const;
+      return operator === "is" ? equals : { op: "not", key, of: equals };
+    }
+    case "gt":
+    case "gte":
+    case "lt":
+    case "lte": {
+      // Exactly one number, bare or as a list of one (the shape a slider
+      // holds). A second number is not ignored: `[100, 500]` is not a filter.
+      const numbers = asArray(value)
+        .map(asNumber)
+        .filter((v): v is number => v !== null);
+      return numbers.length === 1
+        ? { op: "compare", key, cmp: operator, value: numbers[0]! }
+        : null;
+    }
+  }
+}
+
+function normalizePlain(
+  spec: FilterSpec,
+  value: unknown,
+): PlainFilterOp | null {
   const { key } = spec;
 
   switch (spec.type) {

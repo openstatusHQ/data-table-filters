@@ -305,3 +305,39 @@ describe("mergeViewFilters", () => {
     ).toThrow("do not fit this table (`sort`)");
   });
 });
+
+describe("operator values in a view link", () => {
+  const withOps = createSchema({
+    level: field.withOperators(
+      field.array(field.stringLiteral(["error", "warn", "info"] as const)),
+      ["not"],
+    ),
+    host: field.withOperators(field.string(), ["not", "is", "isNot"]),
+    latency: field.withOperators(field.array(field.number()).delimiter("-"), [
+      "gt",
+      "gte",
+      "lt",
+      "lte",
+    ]),
+  }).definition;
+
+  const filters = {
+    level: { operator: "not", value: ["error", "warn"] },
+    host: "!literal",
+    latency: { operator: "gte", value: [500] },
+  };
+
+  it("round-trips through the link with the wire prefixes", () => {
+    const url = buildViewUrl(base, withOps, filters);
+    expect(Object.fromEntries(new URL(url!).searchParams)).toEqual({
+      level: "!error,warn",
+      host: "~!literal",
+      latency: ">=500",
+    });
+    expect(parseViewLink(url!, base, withOps)).toEqual(filters);
+  });
+
+  it("is passed to the tool as it is", () => {
+    expect(filtersToToolInput(withOps, filters)).toEqual(filters);
+  });
+});

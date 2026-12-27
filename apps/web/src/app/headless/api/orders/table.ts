@@ -42,11 +42,13 @@ export const manifest = createTableManifest({
     facets: true,
     totalRowCount: true,
     filterRowCount: true,
+    // `listOrders` orders by every entry of `?sort=total.desc,customer.asc`.
+    multiSort: true,
   },
 });
 
 const { searchParamsCache } = createNuqsSearchParams(
-  generateFilterSchema(definition, { sort: field.sort() }).definition,
+  generateFilterSchema(definition, { sort: field.multiSort() }).definition,
   { extraParsers: { cursor: parseAsInteger, size: parseAsInteger } },
 );
 
@@ -65,7 +67,7 @@ export function listOrders(
   const { sort, cursor, size, ...filters } = searchParamsCache.parse(
     query,
   ) as Record<string, unknown> & {
-    sort: { id: string; desc: boolean } | null;
+    sort: { id: string; desc: boolean }[] | null;
     cursor: number | null;
     size: number | null;
   };

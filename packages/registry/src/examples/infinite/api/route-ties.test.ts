@@ -50,6 +50,16 @@ describe("example route tie order", () => {
     expect(await fetchUuids({ sort: "latency.desc" })).toEqual(["a", "c", "b"]);
   });
 
+  // The schema has `field.sort()`: one column. A list is not two sorts but
+  // one column that does not exist, which leaves the tiebreak to decide.
+  it("reads one sort, not a list", async () => {
+    expect(await fetchUuids({ sort: "latency.asc,uuid.asc" })).toEqual([
+      "c",
+      "b",
+      "a",
+    ]);
+  });
+
   it("keeps tied rows on one page", async () => {
     expect(await fetchUuids({ size: "1" })).toEqual(["c", "b", "a"]);
   });

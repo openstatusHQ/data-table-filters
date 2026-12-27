@@ -1,3 +1,4 @@
+import { FILTER_OPERATORS } from "@dtf/registry/lib/delimiters";
 import {
   createTableManifest,
   createTableManifestHandler,
@@ -30,6 +31,12 @@ const handler = createTableManifestHandler(
         filterRowCount: true,
         chart: true,
         backwardPagination: true,
+        // `createDrizzleHandler` orders by every entry of a sort list.
+        multiSort: true,
+        // The list route parses every operator prefix (its search params are
+        // built with `operators: FILTER_OPERATORS`) and `filters` turns each
+        // into SQL.
+        filterOperators: FILTER_OPERATORS,
         actions: demoActionsEnabled(),
       },
       // The timeline chart buckets over `date` and stacks one series per log

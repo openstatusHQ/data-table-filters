@@ -15,8 +15,48 @@
 import { useStoreContext } from "@dtf/registry/lib/store/context";
 import { useFilterActions } from "@dtf/registry/lib/store/hooks/useFilterActions";
 import { isStateEqual } from "@dtf/registry/lib/store/schema";
+import {
+  toSortList,
+  type SortValue,
+} from "@dtf/registry/lib/store/schema/field";
+import type { SchemaDefinition } from "@dtf/registry/lib/store/schema/types";
 import { useEffect, useRef } from "react";
 import { useDataTable } from "./data-table-provider";
+
+/**
+ * What the table's sorting writes to the store's `sort` field.
+ *
+ * A `field.sort()` holds one sort, so it gets the first one and nothing else,
+ * as it always did: the endpoint behind it was never told it may receive a
+ * list. Only a `field.multiSort()` gets every sorted column, in order.
+ */
+export function storeSortValue(
+  sorting: readonly SortValue[] | undefined,
+  multi: boolean,
+): SortValue | SortValue[] | null {
+  return multi ? toSortList(sorting ?? []) : sorting?.[0] || null;
+}
+
+/**
+ * Whether the store's `sort` field carries every sorted column
+ * (`field.multiSort()`) or one (`field.sort()`).
+ */
+export function isMultiSortSchema(schema: SchemaDefinition | undefined) {
+  return schema?.sort?._config.type === "multiSort";
+}
+
+/**
+ * Whether the table may sort by more than one column, as far as the store is
+ * concerned: the default of `DataTableInfinite`'s `enableMultiSort`.
+ *
+ * A `field.sort()` store sends one sort to the endpoint, so a second one in
+ * the table would be an order the header shows and the rows do not have. A
+ * schema without a `sort` field sends none: the table sorts its own rows, by
+ * as many columns as it likes.
+ */
+export function storeAllowsMultiSort(schema: SchemaDefinition | undefined) {
+  return !schema?.sort || isMultiSortSchema(schema);
+}
 
 export function DataTableStoreSync() {
   useDataTableStoreSync();
@@ -32,7 +72,9 @@ export function useDataTableStoreSync() {
   const { setFilters } = useFilterActions();
 
   const lastSentFiltersRef = useRef<Record<string, unknown>>({});
-  const lastSentSortRef = useRef<{ id: string; desc: boolean } | null>(null);
+  const lastSentSortRef = useRef("null");
+  // The schema decides, not the table: see `storeSortValue`.
+  const multiSort = isMultiSortSchema(context?.schema);
   const lastSentUuidRef = useRef<string>("");
   const isInitialMount = useRef(true);
 
@@ -69,7 +111,9 @@ export function useDataTableStoreSync() {
       }
 
       lastSentFiltersRef.current = { ...currentFilters };
-      lastSentSortRef.current = sorting?.[0] || null;
+      lastSentSortRef.current = JSON.stringify(
+        storeSortValue(sorting, multiSort),
+      );
       const selectedKeys = Object.keys(rowSelection || {});
       lastSentUuidRef.current = selectedKeys.length > 0 ? selectedKeys[0] : "";
       return;
@@ -110,16 +154,14 @@ export function useDataTableStoreSync() {
     if (!context) return;
     if (isInitialMount.current) return;
 
-    const newSort = sorting?.[0] || null;
-    const lastSort = lastSentSortRef.current;
+    const newSort = storeSortValue(sorting, multiSort);
+    // Compared as text: a list is a new array on every render.
+    const key = JSON.stringify(newSort);
+    if (key === lastSentSortRef.current) return;
 
-    if (newSort?.id === lastSort?.id && newSort?.desc === lastSort?.desc) {
-      return;
-    }
-
-    lastSentSortRef.current = newSort;
+    lastSentSortRef.current = key;
     setFilters({ sort: newSort });
-  }, [sorting, context, setFilters]);
+  }, [sorting, context, setFilters, multiSort]);
 
   // Sync row selection (single-select only — skip when multi-row selection is
   // enabled because rowSelection is used for checkbox bulk actions, not sheet)

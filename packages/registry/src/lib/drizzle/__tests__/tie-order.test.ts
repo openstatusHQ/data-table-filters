@@ -224,3 +224,84 @@ describe("cursor pagination — tables without a single-column key", () => {
     ]);
   });
 });
+
+/**
+ * The caller's sort orders the rows a cursor value ties. A prev page is
+ * fetched ascending and reversed, so the sort has to be fetched flipped too:
+ * left as it was, scrolling up showed each tied group in the reverse of the
+ * order scrolling down showed it.
+ */
+describe("cursor pagination — the caller's sort inside a tie", () => {
+  const sorted = pgTable("tie_sorted", {
+    id: integer("id").primaryKey(),
+    level: text("level").notNull(),
+    port: integer("port").notNull(),
+    date: timestamp("date", { withTimezone: true }).notNull(),
+  });
+
+  const sortedMapping: ColumnMapping = {
+    id: sorted.id,
+    level: sorted.level,
+    port: sorted.port,
+    date: sorted.date,
+  };
+
+  // Neither sort below agrees with the tiebreak (id desc) or its reverse.
+  const data = [
+    { id: 1, level: "b", port: 30, date: TIED },
+    { id: 2, level: "a", port: 10, date: TIED },
+    { id: 3, level: "a", port: 20, date: TIED },
+    { id: 4, level: "b", port: 5, date: TIED },
+  ];
+
+  async function sortedIds(search: Record<string, unknown>) {
+    const db = createPgliteDb();
+    await db.execute(
+      sql`CREATE TABLE tie_sorted (
+        id integer PRIMARY KEY,
+        level text NOT NULL,
+        port integer NOT NULL,
+        date timestamptz NOT NULL
+      )`,
+    );
+    await db.insert(sorted).values(data);
+    const handler = createDrizzleHandler({
+      db,
+      table: sorted,
+      filters: defineFilters([] as readonly FilterSpec[]),
+      columnMapping: sortedMapping,
+      cursorColumn: "date",
+    });
+    const result = await handler.execute(search);
+    return result.data.map((row) => row.id);
+  }
+
+  const next = {};
+  const prev = {
+    cursor: new Date("2019-01-01T00:00:00Z"),
+    direction: "prev",
+  };
+
+  it.each([
+    ["next", next],
+    ["prev", prev],
+  ])("orders a %s page by one sort", async (_, page) => {
+    expect(
+      await sortedIds({ ...page, sort: { id: "port", desc: false } }),
+    ).toEqual([4, 2, 3, 1]);
+    expect(
+      await sortedIds({ ...page, sort: [{ id: "port", desc: true }] }),
+    ).toEqual([1, 3, 2, 4]);
+  });
+
+  it.each([
+    ["next", next],
+    ["prev", prev],
+  ])("orders a %s page by a list of two", async (_, page) => {
+    const sort = [
+      { id: "level", desc: false },
+      { id: "port", desc: true },
+    ];
+    expect(await sortedIds({ ...page, sort })).toEqual([3, 2, 1, 4]);
+  });
+});

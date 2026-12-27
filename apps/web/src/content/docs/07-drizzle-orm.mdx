@@ -402,7 +402,7 @@ import {
 ```
 
 - **`buildWhereConditions(filters, values, mapping, selection?)`** — converts filter state to SQL WHERE clauses. It never inspects the shape of a filter value: `filters.plan()` turns declared semantics into a closed set of six operations, and each compiles to exactly one SQL form (`ilike`, `=`, `IN`, `&&`, `BETWEEN`, or a date range).
-- **`buildOrderBy(mapping, sort)`** — returns an `asc` or `desc` SQL clause from a sort descriptor.
+- **`buildOrderBy(mapping, sort, direction?)`** — returns an `asc` or `desc` SQL clause from a sort descriptor, or one term per entry from a list of them. Pass the page `direction` when composing it with `buildCursorPagination`: a `"prev"` page is fetched backwards and reversed, so its sort is flipped too.
 - **`buildCursorPagination({ cursor, direction, size, cursorColumn, tiebreakColumn? })`** — returns cursor condition, order clause, an optional tiebreak clause, and a `needsReverse` flag for bidirectional infinite scroll.
 - **`computeFacets(db, table, mapping, conditions, facetKeys, options?)`** — computes grouped counts (or min/max for slider keys) via parallel SQL queries.
 - **`evaluateIntervalMs(durationMs)`** — the bucket-size ladder used for time-series aggregation.

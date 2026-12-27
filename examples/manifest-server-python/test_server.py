@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -70,6 +71,17 @@ class ServerCase(unittest.TestCase):
                 return rows
         self.fail("pagination did not terminate")
 
+    def assert_filter(self, params: dict[str, Any], where: str, args: tuple[Any, ...], check) -> None:
+        """The filter matches what the same condition matches in SQL."""
+        expected = self.sql(f"SELECT COUNT(*) FROM orders WHERE {where}", args)[0][0]
+        self.assertGreater(expected, 0, "test data should match something")
+        page = self.list(size=200, **params)
+        self.assertEqual(page["meta"]["filterRowCount"], expected)
+        self.assertEqual(page["meta"]["totalRowCount"], server.SEED_ROWS)
+        self.assertTrue(page["data"])
+        for row in page["data"]:
+            self.assertTrue(check(row), row)
+
 
 def ms(iso: str) -> int:
     return int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)
@@ -80,7 +92,9 @@ class ManifestTest(ServerCase):
         status, headers, manifest = self.request("/api/orders/schema")
         self.assertEqual(status, 200)
         self.assertEqual(headers["Content-Type"], "application/json")
-        self.assertEqual(manifest["version"], "0.0.1")
+        # 0.1.0 because it declares filter operators. A manifest that declares
+        # neither them nor multiSort is sent as 0.0.1, which every client reads.
+        self.assertEqual(manifest["version"], "0.1.0")
         self.assertEqual(manifest["schema"]["version"], 1)
         keys = [c["key"] for c in manifest["schema"]["columns"]]
         self.assertEqual(len(keys), len(set(keys)))
@@ -95,6 +109,9 @@ class ManifestTest(ServerCase):
         )
         for off in ("chart", "backwardPagination", "actions"):
             self.assertIs(caps[off], False, off)
+        self.assertEqual(
+            caps["filterOperators"], ["not", "is", "isNot", "gt", "gte", "lt", "lte"]
+        )
         self.assertNotIn("chart", manifest)
 
         required = {
@@ -182,16 +199,6 @@ class ResponseShapeTest(ServerCase):
 
 
 class FilterTest(ServerCase):
-    def assert_filter(self, params: dict[str, Any], where: str, args: tuple[Any, ...], check) -> None:
-        expected = self.sql(f"SELECT COUNT(*) FROM orders WHERE {where}", args)[0][0]
-        self.assertGreater(expected, 0, "test data should match something")
-        page = self.list(size=200, **params)
-        self.assertEqual(page["meta"]["filterRowCount"], expected)
-        self.assertEqual(page["meta"]["totalRowCount"], server.SEED_ROWS)
-        self.assertTrue(page["data"])
-        for row in page["data"]:
-            self.assertTrue(check(row), row)
-
     def test_checkbox_enum(self) -> None:
         self.assert_filter(
             {"status": "paid,shipped"}, "status IN ('paid','shipped')", (),
@@ -288,6 +295,125 @@ class FilterTest(ServerCase):
             server._as_epoch_ms(str(server.UNIX_MS_MAX)), server.UNIX_MS_MAX
         )
         self.assertIsNone(server._as_epoch_ms(str(server.UNIX_MS_MAX + 1)))
+
+
+class OperatorTest(ServerCase):
+    """Filter operators (spec 0.1.0): a prefix on the value."""
+
+    def count(self, **params: Any) -> int:
+        return self.list(**params)["meta"]["filterRowCount"]
+
+    def test_not_checkbox_is_the_complement(self) -> None:
+        self.assert_filter(
+            {"status": "!paid,shipped"}, "status NOT IN ('paid','shipped')", (),
+            lambda r: r["status"] not in ("paid", "shipped"),
+        )
+        self.assertEqual(
+            self.count(status="paid,shipped") + self.count(status="!paid,shipped"),
+            server.SEED_ROWS,
+        )
+        self.assert_filter(
+            {"quantity": "!1,3"}, "quantity NOT IN (1, 3)", (), lambda r: r["quantity"] not in (1, 3)
+        )
+        self.assert_filter({"express": "!true"}, "express = 0", (), lambda r: r["express"] is False)
+
+    def test_not_input_is_does_not_contain(self) -> None:
+        self.assert_filter(
+            {"customer": "!ADA"}, "lower(customer) NOT LIKE '%ada%'", (),
+            lambda r: "ada" not in r["customer"].lower(),
+        )
+
+    def test_is_and_is_not_are_exact(self) -> None:
+        name = self.sql("SELECT customer FROM orders LIMIT 1")[0][0]
+        self.assert_filter(
+            {"customer": f"={name}"}, "customer = ?", (name,), lambda r: r["customer"] == name
+        )
+        self.assert_filter(
+            {"customer": f"!={name}"}, "customer <> ?", (name,), lambda r: r["customer"] != name
+        )
+        # Exact, not a substring: part of a name equals no name.
+        self.assertEqual(self.count(customer=f"={name[:3]}"), 0)
+
+    def test_comparisons_on_a_slider(self) -> None:
+        bound = self.sql("SELECT amount FROM orders ORDER BY amount LIMIT 1 OFFSET 1500")[0][0]
+        for prefix, sql, check in (
+            (">", "amount > ?", lambda r: r["amount"] > bound),
+            (">=", "amount >= ?", lambda r: r["amount"] >= bound),
+            ("<", "amount < ?", lambda r: r["amount"] < bound),
+            ("<=", "amount <= ?", lambda r: r["amount"] <= bound),
+        ):
+            self.assert_filter({"amount": f"{prefix}{bound}"}, sql, (bound,), check)
+        self.assertEqual(
+            self.count(amount=f">={bound}") + self.count(amount=f"<{bound}"), server.SEED_ROWS
+        )
+
+    def test_comparison_takes_exactly_one_number(self) -> None:
+        # Not `>=100` with the rest ignored, and not a range: not a filter.
+        for value in (
+            ">=100-500", ">100-500", "<=100,500", "<100-", ">=", ">=1e3", ">=+5",
+            ">= 5", ">=1_000", ">=.5", ">=5.", ">=²",
+        ):  # fmt: skip
+            self.assertEqual(self.count(amount=value), server.SEED_ROWS, value)
+        self.assertEqual(self.count(amount=">=100.5"), self.count(amount=">100.4999"))
+        # A negative number is one number: every amount is above it.
+        self.assertEqual(self.count(amount=">-5"), server.SEED_ROWS)
+        self.assertEqual(self.count(amount="<-5"), 0)
+
+    def test_negation_keeps_rows_with_no_value(self) -> None:
+        # Every seeded column is NOT NULL, so the condition is run against a
+        # table that has a NULL: `NOT (status IN (...))` alone would drop it.
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE orders (status TEXT, customer TEXT)")
+        conn.executemany(
+            "INSERT INTO orders VALUES (?, ?)",
+            [("paid", "Ada"), ("shipped", None), (None, "Grace"), (None, None)],
+        )
+
+        def matching(key: str, raw: str) -> int:
+            condition = server.parse_filter(key, raw)
+            self.assertIsNotNone(condition, raw)
+            query = f"SELECT COUNT(*) FROM orders WHERE {condition.sql}"
+            return conn.execute(query, condition.params).fetchone()[0]
+
+        for key, plain, negated in (
+            ("status", "paid", "!paid"),
+            ("customer", "ada", "!ada"),
+            ("customer", "=Ada", "!=Ada"),
+        ):
+            self.assertEqual(matching(key, plain) + matching(key, negated), 4, negated)
+        self.assertEqual(matching("status", "!paid"), 3)
+        self.assertEqual(matching("customer", "!=Ada"), 3)
+        conn.close()
+
+    def test_literal_escape(self) -> None:
+        # `~` makes the rest literal: no customer contains "!ada" or "=ada".
+        self.assertEqual(self.count(customer="~!ada"), 0)
+        self.assertEqual(self.count(customer="~=ada"), 0)
+        self.assertEqual(self.count(customer="~ada"), self.count(customer="ada"))
+        self.assertEqual(self.count(customer="!~ada"), self.count(customer="!ada"))
+
+    def test_operator_the_filter_type_does_not_take_is_inactive(self) -> None:
+        for params in (
+            {"amount": "!5"}, {"status": "=paid"}, {"status": ">paid"},
+            {"customer": ">a"}, {"status": "!"}, {"amount": ">abc"},
+        ):  # fmt: skip
+            self.assertEqual(self.count(**params), server.SEED_ROWS, params)
+
+    def test_timerange_takes_no_operator(self) -> None:
+        start = ms("2026-11-20T00:00:00Z")
+        self.assertEqual(self.count(created_at=f">{start}"), server.SEED_ROWS)
+
+    def test_operators_combine_and_page(self) -> None:
+        rows = self.walk(size=150, status="!cancelled", amount=">=400")
+        expected = self.sql(
+            "SELECT COUNT(*) FROM orders WHERE status <> 'cancelled' AND amount >= 400"
+        )[0][0]
+        self.assertEqual(len(rows), expected)
+        self.assertEqual(len({r["id"] for r in rows}), expected)
+
+    def test_facets_honour_operators(self) -> None:
+        facets = self.list(status="!paid")["meta"]["facets"]
+        self.assertNotIn("paid", [row["value"] for row in facets["status"]["rows"]])
 
 
 class SortTest(ServerCase):

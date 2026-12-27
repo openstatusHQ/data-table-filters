@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ColumnSchema } from "../schema";
-import { evaluateInterval, groupChartData } from "./helpers";
+import { evaluateInterval, groupChartData, sortData } from "./helpers";
 
 // Filtering is no longer tested here: `filterData` is gone, and the semantics
 // it used to implement are covered by the conformance corpus in
@@ -8,7 +8,7 @@ import { evaluateInterval, groupChartData } from "./helpers";
 // engine against the same hand-written expectations.
 //
 // `evaluateInterval` stays because nothing else covers its 13-rung ladder.
-// `sortData`, `splitData`, and `getFacetsFromData` remain untested — they
+// `splitData` and `getFacetsFromData` remain untested — they
 // are chart/pagination concerns, not filter semantics. The `groupChartData`
 // function is actively tested due to core mathematical bucketing sensitivity.
 
@@ -131,5 +131,111 @@ describe("groupChartData", () => {
     expect(result.length).toBe(2);
     expect(result[0].success).toBe(1);
     expect(result[1].error).toBe(0); // The 3200 'error' row maps to undefined bucketIndex 2 and is bypassed
+  });
+});
+
+describe("sortData", () => {
+  const rows = [
+    { uuid: "a", status: 200, latency: 30 },
+    { uuid: "b", status: 500, latency: 10 },
+    { uuid: "c", status: 200, latency: 10 },
+    { uuid: "d", status: 500, latency: 30 },
+    { uuid: "e", status: 200, latency: 20 },
+  ] as unknown as ColumnSchema[];
+  const uuids = (data: ColumnSchema[]) => data.map((row) => row.uuid).join("");
+
+  // The comparator a single sort always had, kept as the reference: a
+  // single-sort request must return the rows in the order it did before
+  // there was a list.
+  function before(data: ColumnSchema[], sort: { id: string; desc: boolean }) {
+    return data.sort((a, b) => {
+      const left = (a as Record<string, unknown>)[sort.id] as number;
+      const right = (b as Record<string, unknown>)[sort.id] as number;
+      if (sort.desc) return left < right ? 1 : -1;
+      return left > right ? 1 : -1;
+    });
+  }
+
+  it("returns the data as is without a sort", () => {
+    expect(uuids(sortData([...rows], null))).toBe("abcde");
+    expect(uuids(sortData([...rows], []))).toBe("abcde");
+  });
+
+  it.each([
+    { id: "status", desc: false },
+    { id: "status", desc: true },
+    { id: "latency", desc: false },
+    { id: "latency", desc: true },
+  ])("orders one sort ($id, desc $desc) exactly as before", (sort) => {
+    const expected = uuids(before([...rows], sort));
+    expect(uuids(sortData([...rows], sort))).toBe(expected);
+    expect(uuids(sortData([...rows], [sort]))).toBe(expected);
+  });
+
+  // An empty cell sorts below every value: first ascending, last descending.
+  // The old single sort read `null` as 0, which says the same for the
+  // positive numbers these columns hold, so the order is the one it gave.
+  describe("empty cells", () => {
+    const sparse = [
+      { uuid: "a", latency: 30 },
+      { uuid: "b", latency: null },
+      { uuid: "c", latency: 10 },
+      { uuid: "d", latency: null },
+      { uuid: "e", latency: 20 },
+    ] as unknown as ColumnSchema[];
+
+    it.each([
+      [{ id: "latency", desc: false }, "dbcea"],
+      [{ id: "latency", desc: true }, "aecdb"],
+    ])("orders %o as before, one sort or a list of one", (sort, expected) => {
+      expect(uuids(before([...sparse], sort))).toBe(expected);
+      expect(uuids(sortData([...sparse], sort))).toBe(expected);
+      expect(uuids(sortData([...sparse], [sort]))).toBe(expected);
+    });
+
+    it("puts a missing cell where a null one goes", () => {
+      const missing = [
+        { uuid: "a", latency: 30 },
+        { uuid: "b" },
+        { uuid: "c", latency: 10 },
+      ] as unknown as ColumnSchema[];
+      const asc = { id: "latency", desc: false };
+      const desc = { id: "latency", desc: true };
+      expect(uuids(sortData([...missing], asc))).toBe("bca");
+      expect(uuids(sortData([...missing], desc))).toBe("acb");
+    });
+
+    it("lets the next sort decide between two empty cells", () => {
+      const sorts = [
+        { id: "latency", desc: false },
+        { id: "uuid", desc: false },
+      ];
+      expect(uuids(sortData([...sparse], sorts))).toBe("bdcea");
+    });
+  });
+
+  it("orders by two sorts, the first being the primary", () => {
+    expect(
+      uuids(
+        sortData(
+          [...rows],
+          [
+            { id: "status", desc: true },
+            { id: "latency", desc: false },
+          ],
+        ),
+      ),
+    ).toBe("bdcea");
+    expect(
+      uuids(
+        sortData(
+          [...rows],
+          [
+            { id: "latency", desc: false },
+            { id: "status", desc: true },
+          ],
+        ),
+      ),
+    ).toBe("bceda");
   });
 });

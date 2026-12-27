@@ -1,5 +1,7 @@
 import {
   ARRAY_DELIMITER,
+  LITERAL_PREFIX,
+  OPERATOR_PREFIXES,
   RANGE_DELIMITER,
   SLIDER_DELIMITER,
   SORT_DELIMITER,
@@ -10,16 +12,18 @@ import { describe, expect, it } from "vitest";
 import {
   ENCODING_CONSTRAINTS,
   FILTER_ENCODING,
+  FILTER_OPERATOR_ENCODING,
   isContractValid,
   REQUEST_PARAMS,
+  SORT_LIST_ENCODING,
   validateListResponse,
 } from "./contract";
 
 /**
- * The list endpoint's wire contract, pinned for manifest spec 0.0.1.
+ * The list endpoint's wire contract, pinned for manifest spec 0.1.x.
  *
  * The spec version covers the wire contract as well as the manifest: a Go or
- * Python endpoint that implemented 0.0.1 splits on these delimiters and treats
+ * Python endpoint that implemented 0.1.0 splits on these delimiters and treats
  * these parameter names as reserved. Changing ANY literal below is a breaking
  * spec change: publish a new spec version first (see
  * apps/web/public/schema/README.md), then update this file. Do not "fix" a
@@ -30,11 +34,36 @@ import {
  * of `ENCODING_CONSTRAINTS`) is not pinned: a copy edit is not a spec change.
  */
 
-describe("wire contract (spec 0.0.x)", () => {
+describe("wire contract (spec 0.1.x)", () => {
   it("is the contract of the current spec line", () => {
-    // When the spec moves past 0.0.x, re-read this file against the new spec
+    // When the spec moves past 0.1.x, re-read this file against the new spec
     // and rename it, rather than letting it silently cover a new line.
-    expect(TABLE_MANIFEST_VERSION.startsWith("0.0.")).toBe(true);
+    expect(TABLE_MANIFEST_VERSION.startsWith("0.1.")).toBe(true);
+  });
+
+  it("uses these filter operator prefixes (new in 0.1.0)", () => {
+    expect(OPERATOR_PREFIXES).toEqual({
+      not: "!",
+      is: "=",
+      isNot: "!=",
+      gt: ">",
+      gte: ">=",
+      lt: "<",
+      lte: "<=",
+    });
+    expect(LITERAL_PREFIX).toBe("~");
+    expect(FILTER_OPERATOR_ENCODING).toEqual({
+      prefixes: OPERATOR_PREFIXES,
+      literal: "~",
+    });
+
+    // The examples in the 0.1.0 schema file, rebuilt from the constants.
+    const { prefixes } = FILTER_OPERATOR_ENCODING;
+    expect(
+      `${prefixes.not}${["error", "warn"].join(FILTER_ENCODING.array)}`,
+    ).toBe("!error,warn");
+    expect(`${prefixes.is}api.example.com`).toBe("=api.example.com");
+    expect(`${prefixes.gte}500`).toBe(">=500");
   });
 
   it("reserves exactly these query parameters", () => {
@@ -76,6 +105,21 @@ describe("wire contract (spec 0.0.x)", () => {
     expect(slider).toBe("100-3000");
     expect(timerange).toBe("1700000000000-1700003600000");
     expect(sort).toBe("timing.dns.desc");
+  });
+
+  it("joins the entries of a multi-column sort with the array delimiter", () => {
+    expect(SORT_LIST_ENCODING).toEqual({ delimiter: "," });
+    const entries = [
+      ["latency", "desc"].join(FILTER_ENCODING.sort),
+      ["date", "asc"].join(FILTER_ENCODING.sort),
+    ];
+    expect(entries.join(SORT_LIST_ENCODING.delimiter)).toBe(
+      "latency.desc,date.asc",
+    );
+    // A list of one is the single form.
+    expect(entries.slice(0, 1).join(SORT_LIST_ENCODING.delimiter)).toBe(
+      "latency.desc",
+    );
   });
 
   it("names its delimiter in each encoding constraint", () => {

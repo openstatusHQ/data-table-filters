@@ -63,6 +63,42 @@ comma, and slider or timerange bounds may not be negative. Column keys may
 contain dots (`timing.dns`), so read a sort's direction after the last dot:
 `?sort=timing.dns.desc` is column `timing.dns`, descending.
 
+**Sorting on several columns** (spec `0.1.0`). An endpoint that sets
+`capabilities.multiSort` in its manifest reads `sort` as a comma-separated
+list, the primary sort first: `?sort=latency.desc,date.asc`. Each entry is a
+single sort, and a list of one is the single form, so `?sort=latency.desc`
+is the same request either way. Order by every entry in turn; if you order by
+the cursor first, the list goes between the cursor and your tiebreak. Without
+the flag the table sends its first sorted column alone, and you never split
+the value. A sortable column key may not contain a comma on an endpoint that
+sets it. In the table, Shift+click a second header to add it to the sort; in
+your own schema, use `field.multiSort()` in place of `field.sort()`.
+
+**Filter operators** (spec `0.1.0`). An endpoint that lists operators in its
+manifest's `capabilities.filterOperators` also reads a prefix on the value.
+One operator per column; without a prefix the value means what the table above
+says. `FILTER_OPERATOR_ENCODING` holds the prefixes.
+
+| Operator | Prefix | On                       | Example                | Meaning                                    |
+| -------- | ------ | ------------------------ | ---------------------- | ------------------------------------------ |
+| `not`    | `!`    | `checkbox`, `input`      | `?level=!error,warn`   | Every row the plain filter does not return |
+| `is`     | `=`    | text `input`             | `?host==api.acme.com`  | Equals the whole text, not a substring     |
+| `isNot`  | `!=`   | text `input`             | `?host=!=api.acme.com` | Does not equal the whole text              |
+| `gt`     | `>`    | `slider`, number `input` | `?latency=>500`        | Greater than one number                    |
+| `gte`    | `>=`   | `slider`, number `input` | `?latency=>=500`       | Greater than or equal                      |
+| `lt`     | `<`    | `slider`, number `input` | `?latency=<500`        | Less than                                  |
+| `lte`    | `<=`   | `slider`, number `input` | `?latency=<=500`       | Less than or equal                         |
+
+A negation is the exact complement: a row whose cell is empty is returned by
+`!error`. In SQL that needs `(level = 'error') IS NOT TRUE`, not
+`NOT (level = 'error')`. A comparison takes exactly one number; anything
+else is not a filter, so `?latency=>=100-500` narrows nothing rather than
+being read as `>=100`. A `timerange` takes no operator. A prefix the column's
+filter type does not take is not a filter: ignore the parameter. A literal
+value that starts with `!`, `=`, `<`, `>` or `~` is written with a leading `~`
+(`?host=~!important` is the text `!important`), also after a prefix
+(`?host=!~=x` is "does not contain `=x`"). URL-encode values as usual.
+
 Because `uuid` and `live` do not narrow results, an endpoint that rejects
 unrecognised query parameters will break on them. Ignore what you do not know.
 
@@ -101,7 +137,7 @@ endpoints:
    against the manifest JSON Schema for the spec version it sends in `version`.
    The schema is published at `/schema/table-manifest.v<version>.json` (for the
    current version:
-   [`/schema/table-manifest.v0.0.1.json`](/schema/table-manifest.v0.0.1.json)).
+   [`/schema/table-manifest.v0.1.0.json`](/schema/table-manifest.v0.1.0.json)).
    See [Manifest spec](/docs/headless#manifest-spec).
 2. **The list**, answering the [request format](#request-format) with the
    [response shape](#api-response-shape). SuperJSON is optional: send plain JSON

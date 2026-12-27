@@ -7,6 +7,7 @@ import {
   DropdownMenuTrigger,
 } from "@dtf/registry/components/ui/dropdown-menu";
 import { useCopyToClipboard } from "@dtf/registry/hooks/use-copy-to-clipboard";
+import { splitOperator } from "@dtf/registry/lib/delimiters";
 import { boxRadiusClassName } from "@dtf/registry/lib/style";
 import type { DataTableFeatures } from "@dtf/registry/lib/table/features";
 import { cn } from "@dtf/registry/lib/utils";
@@ -63,13 +64,17 @@ export function DataTableSheetRowAction<
         return (
           <DropdownMenuItem
             onClick={() => {
-              // FIXME:
-              const filterValue = column?.getFilterValue() as
-                | undefined
-                | Array<unknown>;
-              const newValue = filterValue?.includes(value)
+              // "Include" is a plain filter. One set with an operator from
+              // the command (`level:!error`) is replaced rather than added
+              // to: including a value in a negated list would exclude it.
+              const current = splitOperator(column?.getFilterValue());
+              const filterValue =
+                current.operator === null && Array.isArray(current.value)
+                  ? current.value
+                  : [];
+              const newValue = filterValue.includes(value)
                 ? filterValue
-                : [...(filterValue || []), value];
+                : [...filterValue, value];
 
               column?.setFilterValue(newValue);
             }}

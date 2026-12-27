@@ -1,3 +1,4 @@
+import { splitOperator } from "../delimiters";
 import { resolveColumns } from "../table-schema/col";
 import type {
   ColumnDescriptor,
@@ -15,10 +16,13 @@ import type {
 } from "./types";
 
 export { evaluateOp, getValueAtKey } from "./evaluate";
-export { isActive, normalize } from "./normalize";
+export { filterOperatorsFor, isActive, normalize } from "./normalize";
 export type {
   ColKind,
   FilterOp,
+  FilterOperator,
+  OperatorValue,
+  PlainFilterOp,
   FilterSelection,
   FilterSpec,
   FilterType,
@@ -167,7 +171,24 @@ function coerceValue(spec: FilterSpec, raw: unknown): unknown {
   // semantics cannot make an op out of it, it is not a usable filter value.
   const op = normalize(spec, raw);
   if (!op) return undefined;
+  // An operator is validated by `normalize` and kept as it was written: the
+  // value under it is coerced like a plain one, then wrapped again.
+  const { operator } = splitOperator(raw);
+  const value = coerceOp(spec, op.op === "not" ? op.of : op);
+  if (value === undefined || operator === null) return value;
+  return { operator, value };
+}
 
+function clampToSpec(spec: FilterSpec, value: number): number {
+  const lower = spec.min ?? -Infinity;
+  const upper = spec.max ?? Infinity;
+  return Math.min(Math.max(value, lower), upper);
+}
+
+function coerceOp(
+  spec: FilterSpec,
+  op: Exclude<FilterOp, { op: "not" }>,
+): unknown {
   switch (op.op) {
     case "substring":
       return op.value;
@@ -187,14 +208,15 @@ function coerceValue(spec: FilterSpec, raw: unknown): unknown {
       // Clamp to the declared bounds. `coerce` is the untrusted-input entry
       // point, and an LLM asked for "slow requests" will happily produce
       // `[0, 99999]` against a slider declared `{ min: 0, max: 5000 }`.
-      const lower = spec.min ?? -Infinity;
-      const upper = spec.max ?? Infinity;
-      const min = Math.min(Math.max(op.min, lower), upper);
-      const max = Math.min(Math.max(op.max, lower), upper);
-      return [min, max];
+      return [clampToSpec(spec, op.min), clampToSpec(spec, op.max)];
     }
     case "dateRange":
       return [op.from, op.to];
+    case "compare":
+      // Not clamped: `< 99999` clamped to a max of 5000 would stop matching
+      // 5000 itself. A slider holds the number as a list of one, which is
+      // what its field serializes; a number input holds it bare.
+      return spec.type === "slider" ? [op.value] : op.value;
   }
 }
 

@@ -12,12 +12,16 @@ const OP_COVERAGE: Record<FilterOp["op"], true> = {
   overlaps: true,
   numberRange: true,
   dateRange: true,
+  not: true,
+  compare: true,
 };
 
 it("covers every FilterOp member", () => {
   expect(Object.keys(OP_COVERAGE).sort()).toEqual([
+    "compare",
     "dateRange",
     "equals",
+    "not",
     "numberRange",
     "oneOf",
     "overlaps",
@@ -412,5 +416,83 @@ describe("getValueAtKey", () => {
       "ams",
       "fra",
     ]);
+  });
+});
+
+// ── not ─────────────────────────────────────────────────────────────────────
+
+describe("evaluateOp — not", () => {
+  const not = (of: Extract<FilterOp, { op: "not" }>["of"]): FilterOp => ({
+    op: "not",
+    key: of.key,
+    of,
+  });
+
+  it("is the complement of the op it wraps", () => {
+    const oneOf = not({ op: "oneOf", key: "level", values: ["error", "warn"] });
+    expect(evaluateOp(oneOf, "error")).toBe(false);
+    expect(evaluateOp(oneOf, "info")).toBe(true);
+
+    const contains = not({ op: "substring", key: "host", value: "CLOUD" });
+    expect(evaluateOp(contains, "api.cloudflare.com")).toBe(false);
+    expect(evaluateOp(contains, "edge.vercel.app")).toBe(true);
+
+    const equals = not({ op: "equals", key: "port", value: 443 });
+    expect(evaluateOp(equals, 443)).toBe(false);
+    expect(evaluateOp(equals, 80)).toBe(true);
+
+    const overlaps = not({ op: "overlaps", key: "regions", values: ["ams"] });
+    expect(evaluateOp(overlaps, ["fra", "ams"])).toBe(false);
+    expect(evaluateOp(overlaps, ["fra"])).toBe(true);
+    expect(evaluateOp(overlaps, [])).toBe(true);
+  });
+
+  it("matches a null or missing cell: it is not the value", () => {
+    for (const cell of [null, undefined]) {
+      expect(
+        evaluateOp(not({ op: "oneOf", key: "k", values: ["a"] }), cell),
+      ).toBe(true);
+      expect(
+        evaluateOp(not({ op: "substring", key: "k", value: "a" }), cell),
+      ).toBe(true);
+      expect(
+        evaluateOp(not({ op: "equals", key: "k", value: "a" }), cell),
+      ).toBe(true);
+      expect(
+        evaluateOp(not({ op: "overlaps", key: "k", values: ["a"] }), cell),
+      ).toBe(true);
+    }
+  });
+});
+
+// ── compare ─────────────────────────────────────────────────────────────────
+
+describe("evaluateOp — compare", () => {
+  const compare = (
+    cmp: Extract<FilterOp, { op: "compare" }>["cmp"],
+    value: number,
+  ): FilterOp => ({ op: "compare", key: "latency", cmp, value });
+
+  it("gt and lt are strict, gte and lte include the bound", () => {
+    expect(evaluateOp(compare("gt", 500), 500)).toBe(false);
+    expect(evaluateOp(compare("gt", 500), 500.1)).toBe(true);
+    expect(evaluateOp(compare("gte", 500), 500)).toBe(true);
+    expect(evaluateOp(compare("gte", 500), 499.9)).toBe(false);
+    expect(evaluateOp(compare("lt", 500), 500)).toBe(false);
+    expect(evaluateOp(compare("lt", 500), 499.9)).toBe(true);
+    expect(evaluateOp(compare("lte", 500), 500)).toBe(true);
+    expect(evaluateOp(compare("lte", 500), 500.1)).toBe(false);
+  });
+
+  it("reads a numeric string cell as a number", () => {
+    expect(evaluateOp(compare("gt", 9), "10")).toBe(true);
+  });
+
+  it("is false for a cell that is not a number, in every direction", () => {
+    for (const cell of [null, undefined, "", "abc", NaN, {}]) {
+      for (const cmp of ["gt", "gte", "lt", "lte"] as const) {
+        expect(evaluateOp(compare(cmp, 0), cell)).toBe(false);
+      }
+    }
   });
 });

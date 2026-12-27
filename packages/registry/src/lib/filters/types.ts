@@ -1,3 +1,4 @@
+import type { FilterOperator, OperatorValue } from "../delimiters";
 import type {
   ColBuilder,
   ColKind,
@@ -5,7 +6,7 @@ import type {
   TableSchemaDefinition,
 } from "../table-schema/types";
 
-export type { ColKind, FilterType };
+export type { ColKind, FilterOperator, FilterType, OperatorValue };
 
 /** The member type of a checkbox filter: the item type for an array column. */
 type FilterItem<T> =
@@ -24,6 +25,11 @@ type FilterItem<T> =
  * item builder, so `col.array(col.record())` type-checks, but `normalize` has
  * nothing to compare a record against. Advertising the member type there
  * would promise a filter the engine cannot plan.
+ *
+ * This is the plain value. At runtime each filter also takes
+ * `{ operator, value }` ({@link OperatorValue}) with the operators
+ * `filterOperatorsFor` lists for its type; that shape is not part of this
+ * type, so a hand-written declaration that uses one says so with a cast.
  */
 export type FilterValueFor<T, F extends FilterType> = F extends "input"
   ? NonNullable<T> extends number
@@ -80,14 +86,9 @@ export type FilterSpec = {
 };
 
 /**
- * The canonical, backend-neutral operation set.
- *
- * CLOSED union — exactly six members. Every backend implements all six with an
- * exhaustive switch and no default branch, so adding a seventh is a compile
- * error at every backend rather than a silent fallthrough. That is the point of
- * the design, not a defect: a new op is a breaking change to every engine.
+ * The six ops a plain value (no operator) can become. `not` wraps one of them.
  */
-export type FilterOp =
+export type PlainFilterOp =
   /** Case-insensitive substring match. */
   | { op: "substring"; key: string; value: string }
   | { op: "equals"; key: string; value: Scalar }
@@ -99,6 +100,31 @@ export type FilterOp =
   | { op: "numberRange"; key: string; min: number; max: number }
   /** Inclusive on both ends. */
   | { op: "dateRange"; key: string; from: Date; to: Date };
+
+/**
+ * The canonical, backend-neutral operation set.
+ *
+ * CLOSED union — exactly eight members: the six plain ops, plus `not` and
+ * `compare` (spec 0.1.0, filter operators). Every backend implements all of
+ * them with an exhaustive switch and no default branch, so adding another is a
+ * compile error at every backend rather than a silent fallthrough. That is the
+ * point of the design, not a defect: a new op is a breaking change to every
+ * engine.
+ */
+export type FilterOp =
+  | PlainFilterOp
+  /**
+   * The exact complement of `of`: every row `of` does not match, including
+   * rows whose cell is null or missing.
+   */
+  | { op: "not"; key: string; of: PlainFilterOp }
+  /** Strict or inclusive comparison against one number. A null cell never matches. */
+  | {
+      op: "compare";
+      key: string;
+      cmp: "gt" | "gte" | "lt" | "lte";
+      value: number;
+    };
 
 /** Restrict which keys `plan` / `matches` consider. */
 export type FilterSelection = {

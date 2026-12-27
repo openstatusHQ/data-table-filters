@@ -178,3 +178,46 @@ describe("createTextParser", () => {
     });
   });
 });
+
+describe("createTextParser — fields with operators", () => {
+  const plain = {
+    level: field.array(field.stringLiteral(["error", "warn", "info"] as const)),
+    host: field.string(),
+    latency: field.array(field.number()).delimiter("-"),
+  };
+  const parser = createTextParser({
+    level: field.withOperators(plain.level, ["not"]),
+    host: field.withOperators(plain.host, ["not", "is", "isNot"]),
+    latency: field.withOperators(plain.latency, ["gt", "gte", "lt", "lte"]),
+  });
+
+  it("reads and writes the operator prefix, the same as the URL", () => {
+    const text = "level:!error,warn host:=api.acme.com latency:>=500";
+    const state = {
+      level: { operator: "not", value: ["error", "warn"] },
+      host: { operator: "is", value: "api.acme.com" },
+      latency: { operator: "gte", value: [500] },
+    };
+    expect(parser.parse(text)).toEqual(state);
+    expect(parser.serialize(state as never)).toBe(text);
+  });
+
+  it("escapes a literal that starts like an operator with ~", () => {
+    expect(parser.serialize({ host: "!foo" })).toBe("host:~!foo");
+    expect(parser.parse("host:~!foo")).toEqual({ host: "!foo" });
+  });
+
+  it("skips an operator the field does not take", () => {
+    expect(parser.parse("level:=error latency:!5 host:api")).toEqual({
+      host: "api",
+    });
+  });
+
+  it("reads plain values as a parser without operators does", () => {
+    const text = "level:error,warn host:api latency:100-500";
+    expect(parser.parse(text)).toEqual(createTextParser(plain).parse(text));
+    expect(createTextParser(plain).parse("host:!foo")).toEqual({
+      host: "!foo",
+    });
+  });
+});

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { tableSchema as infiniteSchema } from "@dtf/registry/examples/infinite/table-schema";
+import { FILTER_OPERATORS } from "@dtf/registry/lib/delimiters";
 import Ajv2020 from "ajv/dist/2020";
 import { describe, expect, it } from "vitest";
 import { col, createTableSchema } from "./index";
@@ -24,24 +25,39 @@ import {
  * schema too.
  *
  * The schema lives in the docs site's `public/` so it is served at its `$id`.
- * This pins the CURRENT version's file; `manifest-versions.test.ts` covers
- * every published version, their immutability and their frozen fixtures.
+ * This pins the CURRENT version's file, plus 0.0.1 for the manifests
+ * `createTableManifest` still stamps with it (`lowestManifestVersion`);
+ * `manifest-versions.test.ts` covers every published version, their
+ * immutability and their frozen fixtures.
  */
-const SCHEMA_PATH = new URL(
-  `../../../../../apps/web/public/schema/table-manifest.v${TABLE_MANIFEST_VERSION}.json`,
-  import.meta.url,
-);
-const jsonSchema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8")) as {
+type JsonSchemaFile = {
   $id: string;
   properties: { version: { const: string } };
 };
 
-const ajv = new Ajv2020({ allErrors: true, allowUnionTypes: true });
-const validate = ajv.compile(jsonSchema);
+function compileSchema(version: string) {
+  const path = new URL(
+    `../../../../../apps/web/public/schema/table-manifest.v${version}.json`,
+    import.meta.url,
+  );
+  const schema = JSON.parse(readFileSync(path, "utf8")) as JsonSchemaFile;
+  const ajv = new Ajv2020({ allErrors: true, allowUnionTypes: true });
+  return { schema, validate: ajv.compile(schema) };
+}
 
+const { schema: jsonSchema, validate } = compileSchema(TABLE_MANIFEST_VERSION);
+const validators: Record<string, typeof validate> = {
+  [TABLE_MANIFEST_VERSION]: validate,
+  "0.0.1": compileSchema("0.0.1").validate,
+};
+
+/** Valid against the schema of the version the manifest says it is. */
 function expectValid(manifest: unknown) {
-  const ok = validate(manifest);
-  expect(validate.errors ?? []).toEqual([]);
+  const { version } = manifest as { version: string };
+  const validateVersion = validators[version];
+  expect(validateVersion, `no schema for version ${version}`).toBeDefined();
+  const ok = validateVersion!(manifest);
+  expect(validateVersion!.errors ?? []).toEqual([]);
   expect(ok).toBe(true);
 }
 
@@ -132,6 +148,20 @@ const fixtures: Record<string, TableManifest> = {
     primaryKey: "id",
     auth: { type: "apiKey", header: "X-Api-Key" },
   }),
+  // Stamped 0.0.1, so the frozen 0.0.1 schema has to take the two fields it
+  // does not know.
+  "an empty operator list and multiSort off": createTableManifest({
+    schema: createTableSchema({ uuid: col.string().label("ID") }),
+    primaryKey: "uuid",
+    capabilities: { filterOperators: [], multiSort: false },
+  }),
+  "every column kind, with every operator and a sort list": createTableManifest(
+    {
+      schema: kitchenSink,
+      primaryKey: "id",
+      capabilities: { filterOperators: FILTER_OPERATORS, multiSort: true },
+    },
+  ),
   "an inferred schema": createTableManifest({
     schema: inferSchemaFromJSON([
       {
@@ -162,13 +192,40 @@ describe("table manifest JSON Schema", () => {
     (_name, manifest) => {
       const wire = JSON.parse(JSON.stringify(manifest)) as unknown;
       expectValid(wire);
+      const warnings: string[] = [];
       const parsed = parseTableManifest(wire, {
         actionValidation: { selfOrigin: "https://api.example.com" },
+        onWarning: (message) => warnings.push(message),
       });
-      // What the parser hands back is itself a conforming manifest.
+      expect(warnings).toEqual([]);
+      // Nothing is read that was not declared. (An empty operator list and
+      // `multiSort: false` declare nothing, and are not read from 0.0.1.)
+      expect(manifest.capabilities).toMatchObject(parsed.capabilities);
+      // What the parser hands back is itself a conforming manifest, of the
+      // current version.
+      expect(parsed.version).toBe(TABLE_MANIFEST_VERSION);
       expectValid(JSON.parse(JSON.stringify(parsed)));
     },
   );
+
+  it("covers both versions createTableManifest stamps", () => {
+    expect(
+      new Set(Object.values(fixtures).map((manifest) => manifest.version)),
+    ).toEqual(new Set(["0.0.1", TABLE_MANIFEST_VERSION]));
+  });
+
+  it("the operator names in the schema are the ones the code knows", () => {
+    const { $defs } = jsonSchema as unknown as {
+      $defs: {
+        capabilities: {
+          properties: { filterOperators: { items: { enum: string[] } } };
+        };
+      };
+    };
+    expect($defs.capabilities.properties.filterOperators.items.enum).toEqual(
+      FILTER_OPERATORS,
+    );
+  });
 
   it("accepts a manifest written by hand with only the required fields", () => {
     const manifest = {
@@ -189,14 +246,19 @@ describe("table manifest JSON Schema", () => {
     expect(() => parseTableManifest(manifest)).not.toThrow();
   });
 
-  const base = fixtures["a minimal manifest"]!;
+  // Pinned to the current version: as a 0.0.1 manifest every case below
+  // would be refused by the current schema for its version alone.
+  const base = {
+    ...fixtures["a minimal manifest"]!,
+    version: TABLE_MANIFEST_VERSION,
+  };
   const column = { key: "id", kind: "string", label: "ID" };
 
   // Manifests the parser throws on. The schema must reject each one too.
   const rejectedByBoth: Record<string, unknown> = {
     "a non-object": "manifest",
     "an unknown version": { ...base, version: 2 },
-    "a missing schema": { version: "0.0.1", primaryKey: "uuid" },
+    "a missing schema": { version: TABLE_MANIFEST_VERSION, primaryKey: "uuid" },
     "a schema without columns": {
       ...base,
       schema: { version: 1, columns: [] },
@@ -216,7 +278,10 @@ describe("table manifest JSON Schema", () => {
       },
       primaryKey: "c0",
     },
-    "a missing primaryKey": { version: "0.0.1", schema: base.schema },
+    "a missing primaryKey": {
+      version: TABLE_MANIFEST_VERSION,
+      schema: base.schema,
+    },
     "a non-string primaryKey": { ...base, primaryKey: 1 },
     "only a column with a reserved key": {
       ...base,
@@ -229,6 +294,10 @@ describe("table manifest JSON Schema", () => {
       primaryKey: "id",
     },
   };
+
+  it("starts the rejected cases from a manifest that is valid", () => {
+    expectValid(base);
+  });
 
   it.each(Object.entries(rejectedByBoth))("rejects %s", (_name, manifest) => {
     expect(validate(manifest)).toBe(false);
@@ -265,6 +334,22 @@ describe("table manifest JSON Schema", () => {
       ],
     },
     "a non-integer default size": { ...base, defaults: { size: 1.5 } },
+    "an unknown filter operator": {
+      ...base,
+      capabilities: { filterOperators: ["not", "regex"] },
+    },
+    "a filter operator named twice": {
+      ...base,
+      capabilities: { filterOperators: ["not", "gte", "not"] },
+    },
+    "filter operators that are not a list": {
+      ...base,
+      capabilities: { filterOperators: "not" },
+    },
+    "a multiSort that is not a boolean": {
+      ...base,
+      capabilities: { multiSort: "yes" },
+    },
     "the legacy numeric version 1": { ...base, version: 1 },
     "a manifest with no version": Object.fromEntries(
       Object.entries(base).filter(([key]) => key !== "version"),

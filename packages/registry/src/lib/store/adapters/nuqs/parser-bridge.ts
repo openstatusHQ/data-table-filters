@@ -14,6 +14,12 @@ import {
   parseAsTimestamp,
   type ParserBuilder,
 } from "nuqs/server";
+import {
+  ARRAY_DELIMITER,
+  parseOperatorText,
+  serializeOperatorText,
+  splitOperator,
+} from "../../../delimiters";
 import { parseSortValue, serializeSortValue } from "../../schema/field";
 import type {
   FieldBuilder,
@@ -36,6 +42,36 @@ export type SchemaToNuqsParsers<T extends SchemaDefinition> = {
 function fieldConfigToParser(
   config: FieldConfig<unknown>,
 ): ParserBuilder<unknown> {
+  const { operators } = config;
+  if (operators?.length) {
+    // The field's own nuqs parser still does the value: only the prefix is
+    // handled here, so a value without one is parsed and written exactly as
+    // it is for a field without operators (bar the `~` literal escape).
+    const native = fieldConfigToParser({ ...config, operators: undefined });
+    // A list field (a slider) reads a comparison with its item parser: one
+    // number, not a list split on the delimiter.
+    const item = config.itemConfig && fieldConfigToParser(config.itemConfig);
+    return createParser<unknown>({
+      parse: (text) =>
+        parseOperatorText(
+          text,
+          operators,
+          (rest) => native.parse(rest),
+          item && ((rest) => item.parse(rest)),
+        ),
+      serialize: (value) =>
+        serializeOperatorText(value, (inner) => native.serialize(inner)),
+      eq: (a, b) => {
+        const left = splitOperator(a);
+        const right = splitOperator(b);
+        return (
+          left.operator === right.operator &&
+          native.eq(left.value as never, right.value as never)
+        );
+      },
+    }) as ParserBuilder<unknown>;
+  }
+
   switch (config.type) {
     case "string":
       return parseAsString as ParserBuilder<unknown>;
@@ -77,6 +113,20 @@ function fieldConfigToParser(
         parse: parseSortValue,
         serialize: serializeSortValue,
       }) as ParserBuilder<unknown>;
+
+    case "multiSort":
+      // A native array of the single parser, so the list is written with a
+      // bare `,` like every other array (`?sort=latency.desc,date.asc`) and
+      // compared by content. The adapter validates what it reads through the
+      // field's own parse, which is where repeated columns are dropped.
+      return parseAsArrayOf(
+        createParser({
+          parse: parseSortValue,
+          serialize: serializeSortValue,
+          eq: (a, b) => a.id === b.id && a.desc === b.desc,
+        }),
+        ARRAY_DELIMITER,
+      ) as ParserBuilder<unknown>;
 
     default:
       return parseAsString as ParserBuilder<unknown>;

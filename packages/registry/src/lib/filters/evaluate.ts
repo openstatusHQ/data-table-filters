@@ -60,7 +60,7 @@ function asComparableTime(cell: unknown): number | null {
 /**
  * Evaluate one canonical op against one cell value.
  *
- * Exhaustive over `FilterOp` with no default branch — a seventh op fails to
+ * Exhaustive over `FilterOp` with no default branch — a new op fails to
  * compile here rather than silently passing every row.
  */
 export function evaluateOp(op: FilterOp, cell: unknown): boolean {
@@ -97,6 +97,26 @@ export function evaluateOp(op: FilterOp, cell: unknown): boolean {
       return (
         time !== null && time >= op.from.getTime() && time <= op.to.getTime()
       );
+    }
+
+    case "not":
+      // The exact complement, so a null or missing cell matches: it is not
+      // `error`, and it does not contain `foo`.
+      return !evaluateOp(op.of, cell);
+
+    case "compare": {
+      const value = asComparableNumber(cell);
+      if (value === null) return false;
+      switch (op.cmp) {
+        case "gt":
+          return value > op.value;
+        case "gte":
+          return value >= op.value;
+        case "lt":
+          return value < op.value;
+        case "lte":
+          return value <= op.value;
+      }
     }
   }
 }

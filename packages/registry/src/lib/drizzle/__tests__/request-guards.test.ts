@@ -1,6 +1,6 @@
 import { defineFilters } from "@dtf/registry/lib/filters";
-import { sql } from "drizzle-orm";
-import { integer, pgTable, timestamp } from "drizzle-orm/pg-core";
+import { sql, type SQL } from "drizzle-orm";
+import { integer, PgDialect, pgTable, timestamp } from "drizzle-orm/pg-core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDrizzleHandler } from "../handler";
 import { buildOrderBy } from "../sorting";
@@ -82,5 +82,72 @@ describe("createDrizzleHandler sort", () => {
       undefined,
     );
     expect(buildOrderBy(mapping, { id: "id", desc: false })).toBeDefined();
+  });
+
+  const mapping = { id: items.id, date: items.createdAt };
+  const toSql = (order: SQL | undefined) =>
+    order ? new PgDialect().sqlToQuery(order).sql : undefined;
+
+  it("buildOrderBy orders by every sort of a list, in order", () => {
+    expect(
+      toSql(
+        buildOrderBy(mapping, [
+          { id: "date", desc: true },
+          { id: "id", desc: false },
+        ]),
+      ),
+    ).toBe('"guard_items"."created_at" desc, "guard_items"."id" asc');
+  });
+
+  it("buildOrderBy writes a list of one exactly as the single sort", () => {
+    const single = toSql(buildOrderBy(mapping, { id: "id", desc: true }));
+    expect(single).toBe('"guard_items"."id" desc');
+    expect(toSql(buildOrderBy(mapping, [{ id: "id", desc: true }]))).toBe(
+      single,
+    );
+  });
+
+  it("buildOrderBy flips every sort for a prev page", () => {
+    const sort = [
+      { id: "date", desc: true },
+      { id: "id", desc: false },
+    ];
+    expect(toSql(buildOrderBy(mapping, sort, "prev"))).toBe(
+      '"guard_items"."created_at" asc, "guard_items"."id" desc',
+    );
+    expect(toSql(buildOrderBy(mapping, sort, "next"))).toBe(
+      toSql(buildOrderBy(mapping, sort)),
+    );
+  });
+
+  it("buildOrderBy skips an unmapped sort of a list on its own", () => {
+    expect(
+      toSql(
+        buildOrderBy(mapping, [
+          { id: "constructor", desc: true },
+          { id: "id", desc: false },
+        ]),
+      ),
+    ).toBe('"guard_items"."id" asc');
+    expect(buildOrderBy(mapping, [])).toBeUndefined();
+    expect(buildOrderBy(mapping, [{ id: "nope", desc: true }])).toBeUndefined();
+  });
+
+  it("the handler orders by a list between cursor and tiebreak", async () => {
+    // Three rows on one timestamp, older than every seeded row: only the sort
+    // list can order them, and the tiebreak alone (id desc) would say
+    // 103, 102, 101.
+    const tied = new Date(Date.UTC(2020, 0, 1));
+    await db
+      .insert(items)
+      .values([101, 102, 103].map((id) => ({ id, createdAt: tied })));
+    const result = await handler().execute({
+      sort: [
+        { id: "id", desc: false },
+        { id: "date", desc: true },
+      ],
+      cursor: new Date(tied.getTime() + 1),
+    });
+    expect(result.data.map((row) => row.id)).toEqual([101, 102, 103]);
   });
 });

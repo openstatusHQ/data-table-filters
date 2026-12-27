@@ -188,3 +188,20 @@ describe("diffPartialState", () => {
     });
   });
 });
+
+describe("diffPartialState — operator values", () => {
+  it("does not apply an operator value while it streams in", () => {
+    expect(
+      diffPartialState(
+        {},
+        {
+          level: { operator: "not" },
+          host: { operator: "not", value: "ap" },
+          latency: { operator: "gte", value: 500 },
+          regions: ["ams"],
+        },
+        schema,
+      ),
+    ).toEqual([{ key: "regions", value: ["ams"] }]);
+  });
+});

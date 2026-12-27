@@ -9,9 +9,14 @@ import {
 } from "@dtf/registry/components/ui/input-group";
 import { Label } from "@dtf/registry/components/ui/label";
 import { useDebounce } from "@dtf/registry/hooks/use-debounce";
+import {
+  splitOperator,
+  type FilterOperator,
+} from "@dtf/registry/lib/delimiters";
 import { isArrayOfNumbers } from "@dtf/registry/lib/is-array";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { DataTableSliderFilterField } from "./types";
+import { operatorCaptionClassName, operatorLabel } from "./utils";
 
 function getFilter(filterValue: unknown) {
   return typeof filterValue === "number"
@@ -21,6 +26,24 @@ function getFilter(filterValue: unknown) {
         ? [filterValue[0], filterValue[0]]
         : filterValue
       : null;
+}
+
+/**
+ * A comparison from the command (`latency:>=500`) as the range the handles
+ * show: from the number to the top for `>` and `>=`, from the bottom to it for
+ * `<` and `<=`. Display only: nothing is written until a handle moves, and
+ * then it is a plain range.
+ */
+function getComparisonRange(
+  operator: FilterOperator,
+  bound: unknown,
+  min: number,
+  max: number,
+) {
+  if (typeof bound !== "number") return null;
+  if (operator === "gt" || operator === "gte") return [bound, max];
+  if (operator === "lt" || operator === "lte") return [min, bound];
+  return null;
 }
 
 // TODO: discuss if we even need the `defaultMin` and `defaultMax`
@@ -33,16 +56,36 @@ export function DataTableFilterSlider<TData>({
   const value = _value as string;
   const { table, columnFilters, getFacetedMinMaxValues } = useDataTable();
   const column = table.getColumn(value);
-  const filterValue = columnFilters.find((i) => i.id === value)?.value;
-  const filters = getFilter(filterValue);
-  const [input, setInput] = useState<number[] | null>(filters);
+  const { operator, value: filterValue } = splitOperator(
+    columnFilters.find((i) => i.id === value)?.value,
+  );
   const [min, max] = getFacetedMinMaxValues?.(table, value) ||
     column?.getFacetedMinMaxValues() || [defaultMin, defaultMax];
+  // `{ operator: "gte", value: [500] }` from the URL and the command, a bare
+  // number from anywhere else.
+  const bound = Array.isArray(filterValue) ? filterValue[0] : filterValue;
+  const filters = useMemo(
+    () =>
+      operator
+        ? getComparisonRange(operator, bound, min, max)
+        : getFilter(filterValue),
+    [operator, bound, min, max, filterValue],
+  );
+  const [input, setInput] = useState<number[] | null>(filters);
 
   const debouncedInput = useDebounce(input, 500);
 
   useEffect(() => {
     if (debouncedInput?.length === 2) {
+      // The range shown for a comparison is not the filter: writing it back
+      // would turn `>=500` into `500-<max>` without anyone touching a handle.
+      if (
+        operator &&
+        debouncedInput[0] === filters?.[0] &&
+        debouncedInput[1] === filters?.[1]
+      ) {
+        return;
+      }
       column?.setFilterValue(debouncedInput);
     }
   }, [debouncedInput]);
@@ -61,6 +104,9 @@ export function DataTableFilterSlider<TData>({
 
   return (
     <div className="grid gap-2">
+      {operator ? (
+        <p className={operatorCaptionClassName}>{operatorLabel(operator)}</p>
+      ) : null}
       <div className="flex items-center gap-4">
         <div className="grid w-full gap-1.5">
           <Label

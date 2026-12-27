@@ -20,6 +20,9 @@ export type DrizzleDB = PgDatabase<any, any, any>;
 /** Sort descriptor matching the URL state shape. */
 export type SortDescriptor = { id: string; desc: boolean } | null;
 
+/** Several sorts, the primary first: the `field.multiSort()` state shape. */
+export type SortList = readonly { id: string; desc: boolean }[];
+
 /** Cursor-based pagination params. */
 export type CursorPaginationParams = {
   cursor: Date | number | null;

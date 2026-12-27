@@ -4,6 +4,7 @@ import type {
 } from "@dtf/registry/lib/data-table";
 import { bucketChartData } from "@dtf/registry/lib/data-table/chart-data";
 import { defineFilters } from "@dtf/registry/lib/filters";
+import { toSortList } from "@dtf/registry/lib/store/schema/field";
 import SuperJSON from "superjson";
 import { rows } from "../data";
 import { searchParamsCache, type SearchParams } from "../schema";
@@ -104,16 +105,22 @@ function compare(left: unknown, right: unknown): number {
  */
 function sortRows(
   data: ColumnSchema[],
+  // Every sort in order, each deciding between the rows the ones before it
+  // left tied. `toSortList` reads the single `field.sort()` value and a
+  // `field.multiSort()` list alike.
   sort: SearchParams["sort"],
 ): ColumnSchema[] {
-  const key = sort?.id as keyof ColumnSchema | undefined;
-  const direction = sort?.desc ? -1 : 1;
-  return [...data].sort(
-    (a, b) =>
-      compare(b.date, a.date) ||
-      (key ? compare(a[key], b[key]) * direction : 0) ||
-      compare(b.uuid, a.uuid),
-  );
+  const sorts = toSortList(sort);
+  return [...data].sort((a, b) => {
+    const byDate = compare(b.date, a.date);
+    if (byDate) return byDate;
+    for (const { id, desc } of sorts) {
+      const key = id as keyof ColumnSchema;
+      const bySort = compare(a[key], b[key]) * (desc ? -1 : 1);
+      if (bySort) return bySort;
+    }
+    return compare(b.uuid, a.uuid);
+  });
 }
 
 /**

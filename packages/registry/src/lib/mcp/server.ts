@@ -4,7 +4,14 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { z } from "zod";
 import { deserializeFilters } from "./deserialize";
 import { schemaToZod } from "./schema-to-zod";
-import type { TableMCPConfig } from "./types";
+import {
+  COLUMNS_DESCRIPTION,
+  facetLimitZod,
+  limitFacets,
+  MISSING_COLUMNS_DESCRIPTION,
+  pickColumns,
+} from "./shape";
+import type { GetDataResult, TableMCPConfig } from "./types";
 import {
   buildViewUrl,
   filtersToToolInput,
@@ -31,6 +38,11 @@ function createServer<T extends SchemaDefinition, R = Record<string, unknown>>(
     {
       filters: filtersSchema.optional(),
       format: z.enum(["json", "metadata"]).default("json"),
+      columns: z
+        .array(z.string())
+        .optional()
+        .describe(`${COLUMNS_DESCRIPTION} ${MISSING_COLUMNS_DESCRIPTION}`),
+      facetLimit: facetLimitZod,
       // Only offered when there is a page to link to.
       ...(viewBase
         ? { view: z.string().optional().describe(VIEW_PARAM_DESCRIPTION) }
@@ -70,8 +82,12 @@ function createServer<T extends SchemaDefinition, R = Record<string, unknown>>(
           : {};
         const output =
           format === "metadata"
-            ? { total: result.total, facets: result.facets ?? {}, ...shared }
-            : { rows: result.rows, total: result.total, ...shared };
+            ? {
+                total: result.total,
+                facets: limitFacets(result.facets, args.facetLimit),
+                ...shared,
+              }
+            : jsonOutput(result, args.columns, shared);
 
         return {
           content: [{ type: "text" as const, text: JSON.stringify(output) }],
@@ -96,11 +112,39 @@ function createServer<T extends SchemaDefinition, R = Record<string, unknown>>(
   return server;
 }
 
+/** The `json` result: the rows, cut to the columns the call named. */
+function jsonOutput<R>(
+  result: GetDataResult<R>,
+  columns: readonly string[] | undefined,
+  shared: Record<string, unknown>,
+) {
+  const { rows, missing } = pickColumns(result.rows, columns);
+  return {
+    rows,
+    total: result.total,
+    // Only when the data source says how to page.
+    ...(result.nextCursor !== undefined
+      ? { nextCursor: result.nextCursor }
+      : {}),
+    // Not an error: the rows cannot tell a misspelt column from one that is
+    // empty on this page.
+    ...(missing
+      ? {
+          missingColumns: missing.columns,
+          availableColumns: missing.available,
+        }
+      : {}),
+    ...shared,
+  };
+}
+
 export function createTableMCPHandler<
   T extends SchemaDefinition,
   R = Record<string, unknown>,
 >(config: TableMCPConfig<T, R>) {
-  const filtersSchema = schemaToZod(config.schema);
+  const filtersSchema = schemaToZod(config.schema, {
+    sortable: config.sortable,
+  });
   // Checked here so a bad option fails at startup, not on the first call.
   const viewBase =
     config.viewUrl !== undefined

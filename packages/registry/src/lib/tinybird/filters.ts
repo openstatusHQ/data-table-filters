@@ -20,8 +20,8 @@ export type TinybirdColumnMapping = Record<string, string>;
 /**
  * One canonical op as ClickHouse SQL.
  *
- * Exhaustive over the six `FilterOp` members with no default branch, like
- * every other engine: a seventh op fails to compile here.
+ * Exhaustive over the `FilterOp` members with no default branch, like
+ * every other engine: a new op fails to compile here.
  */
 export function opToSql(op: FilterOp, column: string): Sql {
   const col = identifier(column).sql;
@@ -56,6 +56,17 @@ export function opToSql(op: FilterOp, column: string): Sql {
       return sqlConst(
         `${col} >= ${literal(op.from).sql} AND ${col} <= ${literal(op.to).sql}`,
       );
+
+    case "not":
+      // The inner condition is NULL for a NULL cell, and `NOT NULL` is NULL,
+      // which would drop the row. `ifNull(..., 0)` reads "unknown" as "does
+      // not match", so its complement keeps the row, like the other engines.
+      return sqlConst(`NOT ifNull((${opToSql(op.of, column).sql}), 0)`);
+
+    case "compare": {
+      const sign = { gt: ">", gte: ">=", lt: "<", lte: "<=" }[op.cmp];
+      return sqlConst(`${col} ${sign} ${literal(op.value).sql}`);
+    }
   }
 }
 

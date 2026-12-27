@@ -92,6 +92,27 @@ describe("pageSearchParams", () => {
     );
   });
 
+  it("never splits the sort of a single-sort table", () => {
+    expect(
+      pageSearchParams("?sort=date.desc,host.asc", schema, options).has("sort"),
+    ).toBe(false);
+  });
+
+  it("keeps the sortable entries of a list on a multi-sort table", () => {
+    const multi = { ...schema, sort: field.multiSort() };
+    expect(
+      pageSearchParams("?sort=date.desc,level.asc,host", multi, options).get(
+        "sort",
+      ),
+    ).toBe("date.desc,host.asc");
+    expect(
+      pageSearchParams("?sort=date.desc", multi, options).get("sort"),
+    ).toBe("date.desc");
+    expect(
+      pageSearchParams("?sort=level.desc", multi, options).has("sort"),
+    ).toBe(false);
+  });
+
   it("keeps a size only when it is a positive integer", () => {
     for (const size of ["0", "-1", "1.5", "abc", "10000000"]) {
       expect(

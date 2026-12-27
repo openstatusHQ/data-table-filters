@@ -214,3 +214,41 @@ describe("stateToSearchString", () => {
     expect(result).toContain("sort=latency.desc");
   });
 });
+
+describe("multiSort state", () => {
+  const multi = { sort: field.multiSort() };
+
+  it("compares lists of sorts by content", () => {
+    const a = { sort: [{ id: "a", desc: true }] };
+    expect(isStateEqual(a, { sort: [{ id: "a", desc: true }] })).toBe(true);
+    expect(isStateEqual(a, { sort: [{ id: "a", desc: false }] })).toBe(false);
+    expect(isStateEqual(a, { sort: [{ id: "b", desc: true }] })).toBe(false);
+  });
+
+  it("defaults to an empty list and validates back to it", () => {
+    expect(getSchemaDefaults(multi)).toEqual({ sort: [] });
+    expect(validateState(multi, { sort: null })).toEqual({ sort: [] });
+    expect(validateState(multi, { sort: [] })).toEqual({ sort: [] });
+    expect(validateState(multi, { sort: [{ id: "a", desc: true }] })).toEqual({
+      sort: [{ id: "a", desc: true }],
+    });
+  });
+
+  it("parses and serializes through the state helpers", () => {
+    expect(parseState(multi, { sort: "a.desc,b.asc" })).toEqual({
+      sort: [
+        { id: "a", desc: true },
+        { id: "b", desc: false },
+      ],
+    });
+    expect(serializeState(multi, { sort: [] })).toEqual({});
+    expect(
+      serializeState(multi, {
+        sort: [
+          { id: "a", desc: true },
+          { id: "b", desc: false },
+        ],
+      }),
+    ).toEqual({ sort: "a.desc,b.asc" });
+  });
+});

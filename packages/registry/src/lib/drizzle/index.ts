@@ -10,5 +10,6 @@ export type {
   DrizzleDB,
   DrizzleQueryScope,
   SortDescriptor,
+  SortList,
   CursorPaginationParams,
 } from "./types";

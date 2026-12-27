@@ -1,6 +1,12 @@
 import type { ActionDescriptor } from "@dtf/registry/lib/actions/types";
 import { sanitizeActionDescriptors } from "@dtf/registry/lib/actions/validate";
 import type { ActionValidationOptions } from "@dtf/registry/lib/actions/validate";
+import {
+  ARRAY_DELIMITER,
+  FILTER_OPERATORS,
+  isFilterOperator,
+  type FilterOperator,
+} from "@dtf/registry/lib/delimiters";
 import { migrateSchemaJSON } from "./serialize";
 import type { SchemaJSON } from "./types";
 
@@ -25,14 +31,15 @@ import type { SchemaJSON } from "./types";
  * `https://data-table.openstatus.dev/schema/table-manifest.v<version>.json`.
  * Patch is a clarification, minor is additive, major is breaking; while the
  * major is `0`, a minor bump may break and patch carries additive changes too.
- * See {@link isSupportedManifestVersion} for what this build reads, and
- * `apps/web/public/schema/README.md` for how a version is released.
+ * See {@link isSupportedManifestVersion} for what this build reads,
+ * {@link lowestManifestVersion} for the version a manifest built here carries,
+ * and `apps/web/public/schema/README.md` for how a version is released.
  */
-export const TABLE_MANIFEST_VERSION = "0.0.1";
+export const TABLE_MANIFEST_VERSION = "0.1.0";
 
 /**
  * What manifests carried before the version became semver: the number `1`.
- * The shape is the same, so it is read as {@link TABLE_MANIFEST_VERSION}.
+ * The shape is that of `0.0.1`, and it is read as one.
  */
 export const LEGACY_TABLE_MANIFEST_VERSION = 1;
 
@@ -77,8 +84,8 @@ export function parseSemver(value: unknown): Semver | null {
  *
  * Same major, since within a major every change is additive and unknown fields
  * are ignored. While the major is `0` a minor bump may break, so a NEWER
- * version must also share the minor: a `0.0.1` client reads `0.0.9` but not
- * `0.1.0`. An OLDER version within the major is always read (a breaking 0.x
+ * version must also share the minor: a `0.1.0` client reads `0.1.9` but not
+ * `0.2.0`. An OLDER version within the major is always read (a breaking 0.x
  * minor comes with a migration step in `parseTableManifest`), so every
  * published version within the current major stays readable. A version that
  * is not plain semver is never supported. The legacy number `1` and a missing
@@ -107,7 +114,29 @@ export function describeSupportedManifestVersions(
 
 /** Where the JSON Schema for {@link TABLE_MANIFEST_VERSION} is published. */
 export const TABLE_MANIFEST_SCHEMA_URL =
-  "https://data-table.openstatus.dev/schema/table-manifest.v0.0.1.json";
+  "https://data-table.openstatus.dev/schema/table-manifest.v0.1.0.json";
+
+/**
+ * The version `createTableManifest` stamps: the lowest published one that can
+ * express the manifest, not the newest one this build knows.
+ *
+ * An endpoint is upgraded independently of its clients, and a `0.0.x` client
+ * refuses a `0.1.0` manifest outright (see {@link isSupportedManifestVersion}).
+ * Stamping every manifest `0.1.0` would blank each installed table the moment
+ * its endpoint updated this package, for a manifest that says nothing new. So
+ * a manifest only carries `0.1.0` when it declares what `0.1.0` added: a
+ * filter operator or `multiSort`.
+ *
+ * A breaking spec version adds its own condition here.
+ */
+export function lowestManifestVersion(
+  capabilities: Pick<TableCapabilities, "filterOperators" | "multiSort">,
+): string {
+  const uses010 =
+    (capabilities.filterOperators?.length ?? 0) > 0 ||
+    capabilities.multiSort === true;
+  return uses010 ? TABLE_MANIFEST_VERSION : "0.0.1";
+}
 
 /**
  * What the endpoint can compute.
@@ -135,6 +164,26 @@ export type TableCapabilities = {
   backwardPagination: boolean;
   /** `meta.actions` and the per-row `_actions` stamp are populated. */
   actions: boolean;
+  /**
+   * The filter operators the list endpoint understands (spec 0.1.0), as
+   * prefixes on a query value: `?level=!error`, `?latency=>=500`. Omitted
+   * means none, and the table then neither parses nor sends one: an endpoint
+   * that does not know `>=500` would ignore the filter and answer with every
+   * row.
+   */
+  filterOperators?: readonly FilterOperator[];
+  /**
+   * The list endpoint orders by several columns (spec 0.1.0):
+   * `?sort=latency.desc,date.asc`, a comma-separated list with the primary
+   * sort first. Omitted or false means one sort only, and the table then sends
+   * the first sorted column alone, as `?sort=latency.desc`: an endpoint that
+   * does not split the list would read it as one unknown column and not sort
+   * at all. A single sort is written the same either way.
+   *
+   * Not available when a sortable column key contains `,`, which the list
+   * could not carry.
+   */
+  multiSort?: boolean;
 };
 
 /**
@@ -255,17 +304,61 @@ export function createTableManifest(config: {
     );
   }
 
+  if (config.capabilities?.multiSort) {
+    const unlistable = unlistableSortKeys(schema.columns);
+    if (unlistable.length > 0) {
+      // `?sort=a,b.desc,c.asc` cannot say whether `a,b` is one column or two.
+      throw new TableManifestError(
+        `capabilities.multiSort needs sortable column keys without ${JSON.stringify(ARRAY_DELIMITER)}: ${unlistable.map((key) => JSON.stringify(key)).join(", ")}`,
+      );
+    }
+  }
+
+  const capabilities: TableCapabilities = {
+    ...DEFAULT_CAPABILITIES,
+    ...config.capabilities,
+    ...(config.capabilities?.filterOperators
+      ? { filterOperators: checkOperators(config.capabilities.filterOperators) }
+      : {}),
+  };
+
   return {
-    version: TABLE_MANIFEST_VERSION,
+    version: lowestManifestVersion(capabilities),
     schema,
     primaryKey: config.primaryKey,
     ...(config.rowLabel ? { rowLabel: config.rowLabel } : {}),
-    capabilities: { ...DEFAULT_CAPABILITIES, ...config.capabilities },
+    capabilities,
     ...(config.chart ? { chart: config.chart } : {}),
     ...(config.actions?.length ? { actions: config.actions } : {}),
     ...(config.defaults ? { defaults: config.defaults } : {}),
     ...(config.auth ? { auth: checkAuth(config.auth) } : {}),
   };
+}
+
+/**
+ * The sortable column keys a sort list cannot carry: the ones containing the
+ * list delimiter.
+ */
+function unlistableSortKeys(
+  columns: readonly { key: string; sortable?: boolean }[],
+): string[] {
+  return columns
+    .filter((column) => column.sortable && column.key.includes(ARRAY_DELIMITER))
+    .map((column) => column.key);
+}
+
+/**
+ * Server-side check: the declared operators without repeats. A name the spec
+ * does not have is a bug in the server, and one the published schema refuses.
+ */
+function checkOperators(operators: readonly string[]): FilterOperator[] {
+  const unknown = operators.filter((name) => !isFilterOperator(name));
+  if (unknown.length > 0) {
+    throw new TableManifestError(
+      `capabilities.filterOperators names ${unknown.map((name) => JSON.stringify(name)).join(", ")}, which is not a filter operator. The operators are: ${FILTER_OPERATORS.join(", ")}`,
+    );
+  }
+  return [...new Set(operators.filter(isFilterOperator))];
 }
 
 /** Server-side check: a header no client can send is a bug in the server. */
@@ -366,8 +459,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseCapabilities(value: unknown): TableCapabilities {
+/**
+ * `since010` is false for a manifest that predates spec 0.1.0, where
+ * `filterOperators` and `multiSort` are unknown fields and declare nothing.
+ * `unlistable` is the first sortable key a sort list cannot carry, if any.
+ */
+function parseCapabilities(
+  value: unknown,
+  { since010, unlistable }: { since010: boolean; unlistable?: string },
+  warn: (message: string) => void,
+): TableCapabilities {
   if (!isRecord(value)) return { ...DEFAULT_CAPABILITIES };
+  const filterOperators = since010
+    ? parseOperators(value.filterOperators, warn)
+    : undefined;
+  let multiSort = false;
+  if (since010 && value.multiSort !== undefined) {
+    if (typeof value.multiSort !== "boolean") {
+      warn("Ignored capabilities.multiSort: it is not a boolean");
+    } else if (value.multiSort && unlistable !== undefined) {
+      // The table then sends one sort, which every such key survives, rather
+      // than a list that cuts it in two.
+      warn(
+        `Ignored capabilities.multiSort: sortable column key ${JSON.stringify(unlistable)} contains ${JSON.stringify(ARRAY_DELIMITER)}`,
+      );
+    } else {
+      multiSort = value.multiSort;
+    }
+  }
   const facetedColumns = Array.isArray(value.facetedColumns)
     ? value.facetedColumns.filter(
         (key): key is string =>
@@ -382,7 +501,38 @@ function parseCapabilities(value: unknown): TableCapabilities {
     chart: value.chart === true,
     backwardPagination: value.backwardPagination === true,
     actions: value.actions === true,
+    ...(filterOperators ? { filterOperators } : {}),
+    ...(multiSort ? { multiSort: true } : {}),
   };
+}
+
+/**
+ * The declared operators this build knows, without repeats. The rest is
+ * dropped with a warning and not refused: a newer endpoint may declare an
+ * operator this client has no grammar for, and the ones it does know still
+ * work.
+ */
+function parseOperators(
+  value: unknown,
+  warn: (message: string) => void,
+): FilterOperator[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    warn("Ignored capabilities.filterOperators: it is not a list");
+    return undefined;
+  }
+  const known = value.filter(isFilterOperator);
+  const unknown = value.filter((name) => !isFilterOperator(name));
+  if (unknown.length > 0) {
+    warn(
+      `Dropped from capabilities.filterOperators, not operators this build knows: ${unknown.map((name) => JSON.stringify(name)).join(", ")}`,
+    );
+  }
+  const operators = [...new Set(known)];
+  if (operators.length < known.length) {
+    warn("Dropped repeated names from capabilities.filterOperators");
+  }
+  return operators;
 }
 
 function parseDefaults(
@@ -513,10 +663,10 @@ export function parseTableManifest(
     throw new TableManifestError("Manifest is not an object");
   }
 
-  // Absent is read as current: manifests written by hand before the field
-  // mattered. The number `1` is what endpoints sent before the version became
-  // semver, and is the same shape. Otherwise the version must be one this
-  // build can read (see `isSupportedManifestVersion`): anything else may be a
+  // Absent is accepted: manifests written by hand before the field mattered.
+  // So is the number `1`, which endpoints sent before the version became
+  // semver. Both are read as 0.0.x manifests (see `since010` below). Otherwise
+  // the version must be one this build can read (see `isSupportedManifestVersion`): anything else may be a
   // breaking change, and a guess at it would render the wrong table rather
   // than none.
   if (
@@ -602,7 +752,18 @@ export function parseTableManifest(
     );
   }
 
-  const capabilities = parseCapabilities(value.capabilities);
+  // Migration from 0.0.x: `filterOperators` and `multiSort` did not exist
+  // there, and unknown fields are ignored, so on such a manifest they declare
+  // nothing. Reading them would send `?level=!error` or a sort list to an
+  // endpoint that takes either for a plain value. A manifest with no version
+  // or the legacy `1` predates 0.1.0 as well.
+  const theirs = parseSemver(value.version);
+  const since010 = theirs !== null && (theirs.major > 0 || theirs.minor > 0);
+  const capabilities = parseCapabilities(
+    value.capabilities,
+    { since010, unlistable: unlistableSortKeys(columns)[0] },
+    warn,
+  );
 
   const { actions, rejected } = sanitizeActionDescriptors(
     Array.isArray(value.actions)

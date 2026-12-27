@@ -1,6 +1,7 @@
 import { evaluateIntervalMs } from "@dtf/registry/lib/data-table/interval";
 import type { FacetMetadataSchema } from "@dtf/registry/lib/data-table/types";
 import type { Filters, FilterSpec } from "@dtf/registry/lib/filters";
+import { toSortList } from "@dtf/registry/lib/store/schema/field";
 import type { TinybirdQuery } from "./client";
 import { buildConditions, type TinybirdColumnMapping } from "./filters";
 import {
@@ -13,8 +14,17 @@ import {
   type Sql,
 } from "./sql";
 
-/** Sort descriptor matching the URL state shape. */
+/**
+ * Sort descriptor matching the URL state shape: what `search.sort` holds with
+ * `field.sort()`.
+ */
 export type TinybirdSortDescriptor = { id: string; desc: boolean } | null;
+
+/**
+ * Several sorts, the primary first: what `search.sort` holds with
+ * `field.multiSort()`. The handler orders by either.
+ */
+export type TinybirdSortList = readonly { id: string; desc: boolean }[];
 
 /**
  * Everything a caller needs to write its own aggregate SQL against the same
@@ -282,7 +292,8 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
         search.size > 0
           ? Math.min(search.size, maxSize)
           : defaultSize;
-      const sort = (search.sort as TinybirdSortDescriptor) ?? null;
+      // One sort (`field.sort()`) or a list of them (`field.multiSort()`).
+      const sorts = toSortList(search.sort);
       const cursor = (search.cursor as Date | number | null) ?? null;
       const direction = search.direction === "prev" ? "prev" : "next";
 
@@ -345,13 +356,13 @@ export function createTinybirdHandler(config: TinybirdHandlerConfig) {
       );
       const order = direction === "prev" ? "ASC" : "DESC";
       const orderParts = [`${cursorId} ${order}`];
-      // Own keys only: `sort.id` comes from the URL, and `constructor` must
-      // not resolve to Object.prototype's.
-      const sortColumn =
-        sort && Object.hasOwn(columnMapping, sort.id)
+      for (const sort of sorts) {
+        // Own keys only: `sort.id` comes from the URL, and `constructor` must
+        // not resolve to Object.prototype's.
+        const sortColumn = Object.hasOwn(columnMapping, sort.id)
           ? columnMapping[sort.id]
           : undefined;
-      if (sort && sortColumn) {
+        if (!sortColumn) continue;
         // A prev page is fetched backwards and reversed, so its sort is
         // flipped too, like the cursor and the tiebreak.
         const desc = sort.desc !== (direction === "prev");

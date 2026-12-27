@@ -132,6 +132,33 @@ describe.skipIf(!hasDatabase)("buildWhereConditions", () => {
       expect(rows.length).toBe(expected);
     });
 
+    it("ANDs operator values with plain ones", async () => {
+      const rows = await queryWithFilters({
+        host: { operator: "not", value: "api" },
+        level: { operator: "not", value: ["success"] },
+        latency: { operator: "gte", value: 100 },
+        status: [200, 500],
+      });
+      const expected = seedRows.filter(
+        (r) =>
+          !r.host.includes("api") &&
+          r.level !== "success" &&
+          r.latency >= 100 &&
+          (r.status === 200 || r.status === 500),
+      ).length;
+      expect(rows.length).toBe(expected);
+    });
+
+    it("a negated filter is the complement of the plain one", async () => {
+      const all = await queryWithFilters({});
+      const plain = await queryWithFilters({ level: ["success"] });
+      const negated = await queryWithFilters({
+        level: { operator: "not", value: ["success"] },
+      });
+      expect(negated.length).toBe(all.length - plain.length);
+      expect(negated.length).toBeGreaterThan(0);
+    });
+
     it("emits one condition per active filter", async () => {
       const conditions = buildWhereConditions(
         testFilters,
