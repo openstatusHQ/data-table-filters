@@ -198,7 +198,10 @@ describe("the table view in an MCP Apps host", () => {
 
   it("sorts through the server", async () => {
     const frame = await open({ filters: {} });
-    await frame.locator("thead").getByRole("button", { name: "Price", exact: true }).click();
+    await frame
+      .locator("thead")
+      .getByRole("button", { name: "Price", exact: true })
+      .click();
     // Highest price first: ORD-1027 costs 99.
     await expect
       .poll(() => frame.locator("table tbody tr").first().innerText())
