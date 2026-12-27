@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: named-library
+description: >
+  The same fresh app, but the prompt names data-table-filters and asks for the
+  parts a hand-rolled table rarely has: infinite scroll from an API route, the
+  command palette and the row detail sheet. Without the plugin the agent has to
+  find the docs on its own.
+context:
+  scaffold_script: fixture.sh
