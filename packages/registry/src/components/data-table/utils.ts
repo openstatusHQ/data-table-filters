@@ -332,3 +332,83 @@ export function columnPinningClassName(
     ? `${PINNED} sm:left-(--pin-offset)`
     : `${PINNED} sm:right-(--pin-offset) sm:shadow-[-1px_0_0_var(--border)]`;
 }
+
+/**
+ * Estimated height of one data row before it has been measured: `text-sm`
+ * (20px line height) plus the cell's `p-2` vertical padding (16px) plus the
+ * row's bottom border (1px).
+ */
+export const DEFAULT_VIRTUAL_ROW_HEIGHT = 37;
+
+/**
+ * The estimate handed to the row virtualizer. A non-positive or non-finite
+ * `virtualRowHeight` would collapse the spacer rows and make every row
+ * unreachable by scrolling, so it falls back to the default instead.
+ */
+export function getVirtualRowEstimate(virtualRowHeight?: number): number {
+  return virtualRowHeight !== undefined &&
+    Number.isFinite(virtualRowHeight) &&
+    virtualRowHeight > 0
+    ? virtualRowHeight
+    : DEFAULT_VIRTUAL_ROW_HEIGHT;
+}
+
+/**
+ * Heights for the spacer rows that stand in for the unmounted rows above and
+ * below the virtualized window, so the scroll container keeps the height (and
+ * the scrollbar) of the full row set.
+ *
+ * `scrollMargin` is the sticky header: the virtualizer offsets every item by
+ * it, but the header already occupies that space in the table flow, so the top
+ * spacer must not count it twice. `totalSize` is the virtualizer's
+ * `getTotalSize()`, which leaves the margin out while every item's `end`
+ * includes it, so the bottom spacer adds the margin back before subtracting.
+ */
+export function getVirtualSpacerHeights({
+  virtualItems,
+  totalSize,
+  scrollMargin = 0,
+}: {
+  virtualItems: readonly { start: number; end: number }[];
+  totalSize: number;
+  scrollMargin?: number;
+}): { top: number; bottom: number } {
+  const first = virtualItems[0];
+  const last = virtualItems[virtualItems.length - 1];
+  if (!first || !last) return { top: 0, bottom: 0 };
+  return {
+    top: Math.max(0, first.start - scrollMargin),
+    bottom: Math.max(0, totalSize + scrollMargin - last.end),
+  };
+}
+
+/** The parts of a DOM element `measureVirtualRow` reads. */
+type MeasurableRow = {
+  getBoundingClientRect(): { height: number };
+  hasAttribute(name: string): boolean;
+  previousElementSibling: MeasurableRow | null;
+};
+
+/**
+ * Height the virtualizer records for a mounted data row.
+ *
+ * A `renderLiveRow` marker is an extra `<tr>` in front of its row that the
+ * virtualizer knows nothing about. Its height is folded into the row it
+ * belongs to, so the spacers stay right while the marker is mounted and the
+ * scroll height does not change when its row leaves the window. Every sibling
+ * between the row and the previous data row (`data-index`) or the top spacer
+ * (`data-virtual-spacer`) counts as part of the row.
+ */
+export function measureVirtualRow(element: MeasurableRow): number {
+  let height = element.getBoundingClientRect().height;
+  let previous = element.previousElementSibling;
+  while (
+    previous &&
+    !previous.hasAttribute("data-index") &&
+    !previous.hasAttribute("data-virtual-spacer")
+  ) {
+    height += previous.getBoundingClientRect().height;
+    previous = previous.previousElementSibling;
+  }
+  return height;
+}

@@ -79,6 +79,34 @@ summed from column sizes. A table of your own needs three helpers from
 `observeColumnPinning(tableElement)` in a layout effect that re-runs when the
 pinned, visible or ordered columns change.
 
+### Row virtualization
+
+By default every loaded row is mounted. For large loaded row sets, opt in to
+row virtualization so only the rows in and near the scroll viewport are
+mounted, with spacer rows preserving the scroll height:
+
+```tsx
+<DataTableInfinite
+  columns={columns}
+  data={flatData}
+  fetchNextPage={fetchNextPage}
+  virtualizeRows
+  virtualRowHeight={37}
+  virtualOverscan={8}
+/>
+```
+
+`virtualRowHeight` is an estimate in pixels (rows are measured after mount)
+and `virtualOverscan` is how many extra rows stay mounted above and below the
+viewport. Infinite loading, the Load More footer and row selection work as
+before, and the table scrolls to the selected row so it stays mounted while
+the detail sheet moves through rows. A `renderLiveRow` marker only mounts
+while its row is inside the window.
+
+Give every column an explicit `size` when virtualizing. A column without one
+takes its width from the cells that are mounted, so it can change width as the
+window moves.
+
 ## DataTableFilterControls
 
 The left sidebar with accordion-based filter controls. Renders the appropriate UI component for each filter type:
