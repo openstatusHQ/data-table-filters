@@ -1,9 +1,19 @@
 // @vitest-environment jsdom
 
-import { act } from "react";
+import { DataTableContext } from "@dtf/registry/components/data-table/data-table-provider";
+import { useMemoryAdapter } from "@dtf/registry/lib/store/adapters/memory";
+import { useFilterState } from "@dtf/registry/lib/store/hooks/useFilterState";
+import { DataTableStoreProvider } from "@dtf/registry/lib/store/provider/DataTableStoreProvider";
+import { createSchema, field } from "@dtf/registry/lib/store/schema";
+import type { SchemaDefinition } from "@dtf/registry/lib/store/schema/types";
+import { act, type ContextType } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useLivePolling } from "./live-button";
+import { LiveButton, useLivePolling } from "./live-button";
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const INTERVAL = 5_000;
 
@@ -106,5 +116,56 @@ describe("useLivePolling", () => {
     expect(fetchPreviousPage).toHaveBeenCalledTimes(1);
     // afterEach unmounts again; give it a fresh root.
     root = createRoot(container);
+  });
+});
+
+describe("LiveButton", () => {
+  const table = {
+    getColumn: () => undefined,
+    resetSorting: () => {},
+  };
+
+  function Live() {
+    const live = useFilterState<Record<string, unknown>, unknown>(
+      (s) => s.live,
+    );
+    return <output>{String(live === true)}</output>;
+  }
+
+  function Harness({ definition }: { definition: SchemaDefinition }) {
+    const adapter = useMemoryAdapter(definition, { id: "live-test" });
+    return (
+      <DataTableStoreProvider adapter={adapter}>
+        <DataTableContext.Provider
+          value={{ table } as unknown as ContextType<typeof DataTableContext>}
+        >
+          <LiveButton />
+          <Live />
+        </DataTableContext.Provider>
+      </DataTableStoreProvider>
+    );
+  }
+
+  const isLive = () => container.querySelector("output")?.textContent;
+  const toggle = () =>
+    act(async () => {
+      container.querySelector("button")!.click();
+    });
+
+  // Regression: an unsorted `field.multiSort()` is `[]`, which read as "the
+  // table is sorted" and switched live mode off the moment it came on.
+  it.each([
+    ["field.sort()", field.sort()],
+    ["field.multiSort()", field.multiSort()],
+  ])("stays on with an unsorted %s", async (_name, sort) => {
+    const { definition } = createSchema({ live: field.boolean(), sort });
+    await act(async () => root.render(<Harness definition={definition} />));
+    expect(isLive()).toBe("false");
+
+    await toggle();
+    expect(isLive()).toBe("true");
+
+    await toggle();
+    expect(isLive()).toBe("false");
   });
 });

@@ -3,6 +3,7 @@ import {
   columnFacetingFeature,
   columnFilteringFeature,
   columnOrderingFeature,
+  columnPinningFeature,
   columnResizingFeature,
   columnSizingFeature,
   columnVisibilityFeature,
@@ -56,6 +57,7 @@ export const dataTableFeatures = tableFeatures({
 
   columnVisibilityFeature,
   columnOrderingFeature,
+  columnPinningFeature,
   rowSelectionFeature,
 
   // v8's single `ColumnSizing` is split in two: sizes vs. the drag interaction.

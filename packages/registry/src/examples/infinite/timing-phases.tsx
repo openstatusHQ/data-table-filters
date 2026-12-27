@@ -60,7 +60,9 @@ export function timingPhasesColumn<TData extends TimingRow>(): ColumnDef<
 > {
   return {
     id: "timing",
-    header: () => <div className="whitespace-nowrap">Timing Phases</div>,
+    // A string, so the table renders it through `DataTableColumnHeader` like
+    // the other columns: same menu (pin, hide), same hover on the cell.
+    header: "Timing Phases",
     cell: ({ row }) => {
       const timing = pickTiming(row.original);
       const latency = row.original.latency;

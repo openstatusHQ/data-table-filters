@@ -1,6 +1,10 @@
 import { TableCell, TableRow } from "@dtf/registry/components/custom/table";
 import { DataTableCellLevelIndicator } from "@dtf/registry/components/data-table/data-table-cell/data-table-cell-level-indicator";
 import { useDataTable } from "@dtf/registry/components/data-table/data-table-provider";
+import {
+  columnPinningClassName,
+  columnPinningStyle,
+} from "@dtf/registry/components/data-table/utils";
 import { cn } from "@dtf/registry/lib/utils";
 import * as React from "react";
 import { getLiveRowLayout } from "./live-row-layout";
@@ -27,6 +31,7 @@ function columnWidth(id: string): React.CSSProperties {
 type LiveRowCell = {
   key: string;
   style?: React.CSSProperties;
+  className?: string;
   colSpan?: number;
   content?: React.ReactNode;
   /** Styled as the label (tinted, medium weight). */
@@ -52,22 +57,61 @@ export function LiveRow({
 }: LiveRowProps) {
   const { table } = useDataTable();
   const layout = getLiveRowLayout(
-    table.getVisibleLeafColumns().map((column) => column.id),
+    // The order the rows render in: `getVisibleLeafColumns()` alone leaves
+    // pinned columns where the column order has them.
+    [
+      ...table.getStartVisibleLeafColumns(),
+      ...table.getCenterVisibleLeafColumns(),
+      ...table.getEndVisibleLeafColumns(),
+    ].map((column) => column.id),
     indicatorColumnId,
   );
 
   const cells: LiveRowCell[] = [];
+  // The label spans what scrolls, so it would leave with it while a pinned
+  // indicator stays behind alone: it then sticks right after the indicator.
+  const pinnedIndicator = layout.indicator
+    ? table.getColumn(layout.indicator)
+    : undefined;
+  const stickyLabel =
+    layout.label === "after" && pinnedIndicator?.getIsPinned() === "start"
+      ? pinnedIndicator
+      : undefined;
   const labelCell = (colSpan: number): LiveRowCell => ({
     key: "label",
     colSpan,
-    content: children,
+    content:
+      stickyLabel === undefined ? (
+        children
+      ) : (
+        <span
+          className="sm:sticky sm:left-(--live-label-left)"
+          style={
+            {
+              // Where the indicator's cell ends (its measured offset and its
+              // width), plus `0.5rem`: this cell's padding (`TableCell`: `p-2`).
+              ...columnPinningStyle(stickyLabel),
+              "--live-label-left": `calc(var(--pin-offset) + ${columnWidth(stickyLabel.id).width} + 0.5rem)`,
+            } as React.CSSProperties
+          }
+        >
+          {children}
+        </span>
+      ),
     label: true,
   });
-  const indicatorCell = (id: string): LiveRowCell => ({
-    key: id,
-    style: columnWidth(id),
-    content: indicator,
-  });
+  // A cell that stands for one column: as wide as it, and pinned with it, so
+  // the indicator stays under a pinned level column instead of scrolling off.
+  const columnCell = (id: string, content?: React.ReactNode): LiveRowCell => {
+    const column = table.getColumn(id);
+    return {
+      key: id,
+      style: { ...columnWidth(id), ...(column && columnPinningStyle(column)) },
+      className: column && columnPinningClassName(column),
+      content,
+    };
+  };
+  const indicatorCell = (id: string) => columnCell(id, indicator);
 
   if (layout.label === "before" && layout.indicator) {
     cells.push(labelCell(layout.span), indicatorCell(layout.indicator));
@@ -85,7 +129,7 @@ export function LiveRow({
     });
   } else {
     for (const id of layout.leading) {
-      cells.push({ key: id, style: columnWidth(id) });
+      cells.push(columnCell(id));
     }
     if (layout.indicator) cells.push(indicatorCell(layout.indicator));
     if (layout.span > 0) cells.push(labelCell(layout.span));
@@ -105,6 +149,7 @@ export function LiveRow({
             index === 0 && "border-l",
             index === cells.length - 1 && "border-r-info border-r",
             cell.label && "text-info font-medium",
+            cell.className,
           )}
         >
           {cell.content}

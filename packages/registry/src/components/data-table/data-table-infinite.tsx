@@ -8,6 +8,10 @@ import {
   TableHeader,
   TableRow,
 } from "@dtf/registry/components/custom/table";
+import {
+  columnHeaderCellClassName,
+  DataTableColumnHeader,
+} from "@dtf/registry/components/data-table/data-table-column-header";
 import { DataTableFilterControls } from "@dtf/registry/components/data-table/data-table-filter-controls";
 import { DataTableFilterRail } from "@dtf/registry/components/data-table/data-table-filter-rail";
 import { DataTableProvider } from "@dtf/registry/components/data-table/data-table-provider";
@@ -19,9 +23,11 @@ import { useHotKey } from "@dtf/registry/hooks/use-hot-key";
 import { useLocalStorage } from "@dtf/registry/hooks/use-local-storage";
 import {
   getColumnOrderKey,
+  getColumnPinningKey,
   getColumnVisibilityKey,
 } from "@dtf/registry/lib/constants/local-storage";
 import { formatCompactNumber } from "@dtf/registry/lib/format";
+import { useStoreContext } from "@dtf/registry/lib/store/context";
 import { useFilterActions } from "@dtf/registry/lib/store/hooks/useFilterActions";
 import { useFilterState } from "@dtf/registry/lib/store/hooks/useFilterState";
 import {
@@ -37,6 +43,7 @@ import {
 import type {
   ColumnDef,
   ColumnFiltersState,
+  ColumnPinningState,
   ColumnVisibilityState,
   Row,
   RowData,
@@ -44,11 +51,30 @@ import type {
   SortingState,
   TableOptions,
   Table as TTable,
+  Updater,
 } from "@tanstack/react-table";
-import { flexRender, Subscribe, useTable } from "@tanstack/react-table";
+import {
+  flexRender,
+  functionalUpdate,
+  Subscribe,
+  useTable,
+} from "@tanstack/react-table";
 import { LoaderCircle } from "lucide-react";
 import * as React from "react";
-import { canLoadMore, columnSizeStyle } from "./utils";
+import { storeAllowsMultiSort } from "./data-table-store-sync";
+import {
+  canLoadMore,
+  columnPinningAttributes,
+  columnPinningClassName,
+  columnPinningStyle,
+  columnPinningVars,
+  columnSizeStyle,
+  observeColumnPinning,
+  parseColumnPinning,
+} from "./utils";
+
+// Module-level so the default has one identity across renders.
+const NO_COLUMN_PINNING: ColumnPinningState = { start: [], end: [] };
 
 // TODO: add a possible chartGroupBy
 /**
@@ -77,6 +103,21 @@ export interface DataTableInfiniteProps<TData extends RowData> {
   defaultColumnSorting?: SortingState;
   defaultRowSelection?: RowSelectionState;
   defaultColumnVisibility?: ColumnVisibilityState;
+  /**
+   * Columns pinned to an edge before the user changes anything, by column id:
+   * `{ start: ["level"], end: [] }`. `start` is the left edge, `end` the right.
+   * Stored per `tableId` like the column order and visibility.
+   */
+  defaultColumnPinning?: ColumnPinningState;
+  /**
+   * Whether Shift+click on a column header adds that column to the sort.
+   *
+   * Defaults to what the store can carry: on for a `field.multiSort()` (or a
+   * schema without a `sort` field, where the table sorts its own rows), off
+   * for a `field.sort()`, whose endpoint is only ever sent the first sort.
+   * Turned off, Shift+click sorts like a plain click.
+   */
+  enableMultiSort?: boolean;
   filterFields?: DataTableFilterField<TData>[];
   // REMINDER: close to the same signature as the `facetedUniqueValues` slot on
   // `tableFeatures()`, but resolved rather than curried
@@ -113,7 +154,7 @@ export interface DataTableInfiniteProps<TData extends RowData> {
   renderLiveRow?: (props?: {
     row: Row<DataTableFeatures, TData>;
   }) => React.ReactNode;
-  // Used to store column order and visibility in local storage for specific data-table namespace
+  // Used to store column order, visibility and pinning in local storage for specific data-table namespace
   tableId?: string;
   // Optional slots for extensibility
   commandSlot?: React.ReactNode;
@@ -134,6 +175,8 @@ export function DataTableInfinite<TData extends RowData>({
   defaultColumnSorting = [],
   defaultRowSelection = {},
   defaultColumnVisibility = {},
+  defaultColumnPinning = NO_COLUMN_PINNING,
+  enableMultiSort: enableMultiSortProp,
   filterFields = [],
   isFetching,
   isLoading,
@@ -170,7 +213,34 @@ export function DataTableInfinite<TData extends RowData>({
       getColumnVisibilityKey(tableId),
       defaultColumnVisibility,
     );
+  // `unknown`: what is stored may be anything (see `parseColumnPinning`), so
+  // it is checked on the way out and again before an updater sees it.
+  const [storedColumnPinning, setStoredColumnPinning] =
+    useLocalStorage<unknown>(
+      getColumnPinningKey(tableId),
+      defaultColumnPinning,
+    );
+  // The first default, as `useLocalStorage` keeps it: a `defaultColumnPinning`
+  // written inline must not hand out new state, and so a new table, on every
+  // render.
+  const [fallbackColumnPinning] = React.useState(defaultColumnPinning);
+  const columnPinning = parseColumnPinning(
+    storedColumnPinning,
+    fallbackColumnPinning,
+  );
+  const setColumnPinning = React.useCallback(
+    (updater: Updater<ColumnPinningState>) =>
+      setStoredColumnPinning((stored: unknown) =>
+        functionalUpdate(
+          updater,
+          parseColumnPinning(stored, fallbackColumnPinning),
+        ),
+      ),
+    [setStoredColumnPinning, fallbackColumnPinning],
+  );
   const tableRef = React.useRef<HTMLTableElement>(null);
+  const { schema } = useStoreContext();
+  const enableMultiSort = enableMultiSortProp ?? storeAllowsMultiSort(schema);
 
   // Detect if a select column exists to enable multi-row selection
   const hasSelectColumn = React.useMemo(
@@ -231,8 +301,10 @@ export function DataTableInfinite<TData extends RowData>({
         columnVisibility,
         rowSelection,
         columnOrder,
+        columnPinning,
       },
       enableMultiRowSelection: hasSelectColumn,
+      enableMultiSort,
       columnResizeMode: "onChange" as const,
       getRowId,
       onColumnVisibilityChange: setColumnVisibility,
@@ -240,6 +312,7 @@ export function DataTableInfinite<TData extends RowData>({
       onRowSelectionChange: setRowSelection,
       onSortingChange: setSorting,
       onColumnOrderChange: setColumnOrder,
+      onColumnPinningChange: setColumnPinning,
       debugAll: process.env.NEXT_PUBLIC_TABLE_DEBUG === "true",
       // Kept on `meta` for consumers that declared it in `react-table.d.ts`;
       // `Row` reads the prop, not this — see the reminder on that prop.
@@ -253,13 +326,16 @@ export function DataTableInfinite<TData extends RowData>({
       columnVisibility,
       rowSelection,
       columnOrder,
+      columnPinning,
       hasSelectColumn,
+      enableMultiSort,
       getRowId,
       setColumnVisibility,
       setColumnFilters,
       setRowSelection,
       setSorting,
       setColumnOrder,
+      setColumnPinning,
       getRowClassName,
     ],
   );
@@ -293,16 +369,32 @@ export function DataTableInfinite<TData extends RowData>({
       colSizes[`--col-${header.column.id.replaceAll(".", "-")}-size`] =
         `${header.column.getSize()}px`;
     }
-    return colSizes;
+    // Offsets of the pinned columns, until they are measured below.
+    return {
+      ...colSizes,
+      ...columnPinningVars(table.getVisibleLeafColumns()),
+    };
   }, [
     table.state.columnResizing,
     table.state.columnSizing,
     table.state.columnVisibility,
+    table.state.columnPinning,
+  ]);
+
+  // The sums above assume every column renders at its size. The table
+  // stretches to its container, so the real offsets are measured.
+  React.useLayoutEffect(() => {
+    if (tableRef.current) return observeColumnPinning(tableRef.current);
+  }, [
+    table.state.columnPinning,
+    table.state.columnVisibility,
+    table.state.columnOrder,
   ]);
 
   useHotKey(() => {
     setColumnOrder([]);
     setColumnVisibility(defaultColumnVisibility);
+    setColumnPinning(defaultColumnPinning);
   }, "u");
 
   const { setFilters } = useFilterActions();
@@ -435,13 +527,22 @@ export function DataTableInfinite<TData extends RowData>({
                       return (
                         <TableHead
                           key={header.id}
-                          style={columnSizeStyle(
-                            header.column,
-                            `--header-${header.id.replaceAll(".", "-")}-size`,
-                            "min",
-                          )}
+                          {...columnPinningAttributes(header.column)}
+                          style={{
+                            ...columnSizeStyle(
+                              header.column,
+                              `--header-${header.id.replaceAll(".", "-")}-size`,
+                              "min",
+                            ),
+                            ...columnPinningStyle(header.column),
+                          }}
                           className={cn(
                             "border-border relative truncate border-b select-none last:[&>.cursor-col-resize]:opacity-0",
+                            columnHeaderCellClassName,
+                            columnPinningClassName(header.column),
+                            // Above the resize handles (`z-10`) of the headers
+                            // that scroll under a pinned one.
+                            header.column.getIsPinned() && "sm:z-20",
                             header.column.columnDef.meta?.headerClassName,
                           )}
                           aria-sort={
@@ -452,12 +553,21 @@ export function DataTableInfinite<TData extends RowData>({
                                 : "none"
                           }
                         >
-                          {header.isPlaceholder
-                            ? null
-                            : flexRender(
-                                header.column.columnDef.header,
-                                header.getContext(),
-                              )}
+                          {header.isPlaceholder ? null : typeof header.column
+                              .columnDef.header === "string" ? (
+                            // A plain label gets the column menu too (without sorting).
+                            <DataTableColumnHeader
+                              column={header.column}
+                              title={header.column.columnDef.header}
+                              plainLabel
+                              className="truncate"
+                            />
+                          ) : (
+                            flexRender(
+                              header.column.columnDef.header,
+                              header.getContext(),
+                            )
+                          )}
                           {header.column.getCanResize() && (
                             <div
                               onDoubleClick={() => header.column.resetSize()}
@@ -643,6 +753,12 @@ function Row<TData extends RowData>({
         "outline-primary focus-visible:bg-muted/50 outline-1 -outline-offset-1 transition-colors outline-none focus-visible:outline-solid",
         "data-[state=selected]:outline-solid",
         "data-detail:outline-solid",
+        // Pinned cells are sticky and stack above the row, outline included,
+        // which cut the ring at every pinned column. So the same ring is
+        // drawn once more by `::after`, level with the pinned cells and after
+        // them in the row: it paints on top and runs unbroken.
+        "relative after:pointer-events-none after:absolute after:inset-0 after:z-10 after:border after:border-transparent",
+        "focus-visible:after:border-primary data-detail:after:border-primary data-[state=selected]:after:border-primary",
         "data-checked:bg-muted/50",
         getRowClassName?.(row),
       )}
@@ -666,6 +782,7 @@ function Row<TData extends RowData>({
         selector={(state) => ({
           columnVisibility: state.columnVisibility,
           columnOrder: state.columnOrder,
+          columnPinning: state.columnPinning,
           // REMINDER: this row's own selection, not the whole `rowSelection`
           // map — `shallow` then re-renders the rows that actually flipped
           // instead of every mounted row on every checkbox click.
@@ -676,13 +793,17 @@ function Row<TData extends RowData>({
           row.getVisibleCells().map((cell) => (
             <TableCell
               key={cell.id}
-              style={columnSizeStyle(
-                cell.column,
-                `--col-${cell.column.id.replaceAll(".", "-")}-size`,
-                "max",
-              )}
+              style={{
+                ...columnSizeStyle(
+                  cell.column,
+                  `--col-${cell.column.id.replaceAll(".", "-")}-size`,
+                  "max",
+                ),
+                ...columnPinningStyle(cell.column),
+              }}
               className={cn(
                 "border-border truncate border-b",
+                columnPinningClassName(cell.column),
                 cell.column.columnDef.meta?.cellClassName,
               )}
             >

@@ -46,6 +46,39 @@ The main infinite scroll table component. Located at `src/app/infinite/data-tabl
 />
 ```
 
+### Column headers
+
+A sortable header sorts on click, from anywhere in the cell. Every header
+that can do something also has a menu, on the `⋮` button or on right-click:
+sort ascending or descending, pin the column left or right, hide it. Filters
+are not in it. They live in the sidebar and the command.
+
+Shift+click adds a column to the sort, and the headers number the order. That
+only helps where the endpoint reads every sort, so it follows the store:
+`enableMultiSort` is on for a `field.multiSort()` (or a schema with no `sort`
+field, where the table sorts its own rows) and off for a `field.sort()`. Pass
+the prop to overrule it.
+
+```tsx
+<DataTableInfinite
+  enableMultiSort={false} // Shift+click sorts like a plain click
+  defaultColumnPinning={{ start: ["level"], end: [] }}
+  // ...
+/>
+```
+
+Pinned columns stick to their edge from the `sm` breakpoint up. On a phone
+they scroll with the rest, so they cannot cover the table. The pinning is
+stored per `tableId`, next to the column order and visibility, and `Cmd+U`
+resets all three.
+
+A pinned column keeps flexing with the table, so its offset is measured, not
+summed from column sizes. A table of your own needs three helpers from
+`data-table/utils` for that: `columnPinningAttributes(column)` on each `<th>`,
+`columnPinningStyle` and `columnPinningClassName` on each header and cell, and
+`observeColumnPinning(tableElement)` in a layout effect that re-runs when the
+pinned, visible or ordered columns change.
+
 ## DataTableFilterControls
 
 The left sidebar with accordion-based filter controls. Renders the appropriate UI component for each filter type:
@@ -67,6 +100,19 @@ Supports filter syntax:
 - Union: `regions:ams,gru`
 - Range: `latency:100-500`
 - Quoted: `host:"API Server"` (for values with space)
+
+With operators enabled in the filter schema (the third argument of
+`generateFilterSchema`: `{ operators: FILTER_OPERATORS }`; off by default), a
+prefix on the value is read too:
+
+- Not: `level:!error,warn`, `host:!api`
+- Exact: `host:=api.acme.com`, `host:!=api.acme.com`
+- Comparison: `latency:>=500` (`>`, `>=`, `<`, `<=`)
+- Literal: `host:"!important"` (quoted text is never an operator)
+
+An operator the field does not take is marked invalid and not applied. The
+sidebar reflects a filter set this way and keeps the operator when you change
+the value there; it has no control to pick one.
 
 ```tsx
 <DataTableFilterCommand schema={filterSchema.definition} tableId="my-table" />

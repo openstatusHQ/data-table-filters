@@ -7,6 +7,9 @@ export const getColumnOrderKey = (tableId: string) =>
   `data-table-column-order-${tableId}`;
 
 // Filter command search history per table
+export const getColumnPinningKey = (tableId: string) =>
+  `data-table-column-pinning-${tableId}`;
+
 export const getCommandHistoryKey = (tableId: string) =>
   `data-table-command-${tableId}`;
 

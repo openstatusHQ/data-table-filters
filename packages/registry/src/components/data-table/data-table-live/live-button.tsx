@@ -5,6 +5,7 @@ import { Button } from "@dtf/registry/components/ui/button";
 import { useHotKey } from "@dtf/registry/hooks/use-hot-key";
 import { useFilterActions } from "@dtf/registry/lib/store/hooks/useFilterActions";
 import { useFilterState } from "@dtf/registry/lib/store/hooks/useFilterState";
+import { toSortList } from "@dtf/registry/lib/store/schema/field";
 import { cn } from "@dtf/registry/lib/utils";
 import type { FetchPreviousPageOptions } from "@tanstack/react-query";
 import { CirclePause, CirclePlay } from "lucide-react";
@@ -44,7 +45,10 @@ export function LiveButton({
   // live on clears both in the same update, so this does not fire on toggle.
   React.useEffect(() => {
     const hasDate = Array.isArray(date) && date.length > 0;
-    const reset = (hasDate || sort) && live;
+    // As a list: a `field.multiSort()` without a sort is `[]`, which is
+    // truthy and used to switch live mode straight back off.
+    const hasSort = toSortList(sort).length > 0;
+    const reset = (hasDate || hasSort) && live;
     if (reset) {
       setFilters({ live: undefined });
     }

@@ -3,6 +3,7 @@ import {
   ARRAY_DELIMITER,
   RANGE_DELIMITER,
   SLIDER_DELIMITER,
+  type FilterOperator,
 } from "@dtf/registry/lib/delimiters";
 import type { ColumnFiltersState } from "@tanstack/react-table";
 import type { CSSProperties } from "react";
@@ -60,6 +61,27 @@ export function serializeColumnFilters<TData>(
     return `${prev}${curr.id}:${curr.value} `;
   }, "");
 }
+
+const OPERATOR_LABELS: Record<FilterOperator, string> = {
+  not: "is not",
+  is: "is exactly",
+  isNot: "is not exactly",
+  gt: "is greater than",
+  gte: "is at least",
+  lt: "is less than",
+  lte: "is at most",
+};
+
+/**
+ * An operator in words, as the filter controls caption a value that carries
+ * one (`level:!error` → "is not"). One wording for every control, shown in one
+ * place: a muted line right above the control (`operatorCaptionClassName`).
+ */
+export function operatorLabel(operator: FilterOperator): string {
+  return OPERATOR_LABELS[operator];
+}
+
+export const operatorCaptionClassName = "text-muted-foreground px-2 text-xs";
 
 /**
  * Whether another `fetchNextPage()` would actually return rows.
@@ -134,4 +156,179 @@ export function columnSizeStyle(
   if (hasMax) return { width, minWidth: width, maxWidth: width };
   if (hasMin) return { minWidth: width };
   return undefined;
+}
+
+/** The slice of a TanStack column the pinning helpers read. */
+type PinnableColumn = {
+  id: string;
+  getIsPinned: () => false | "start" | "end";
+};
+
+/** `timing.dns` → `--col-timing-dns-pin-offset`: dots are not valid in a CSS variable name. */
+const pinOffsetVar = (id: string) =>
+  `--col-${id.replaceAll(".", "-")}-pin-offset`;
+
+/**
+ * CSS variables for every pinned column: how far it sits from its edge. Set
+ * them on an ancestor of the table and hand each header and cell
+ * `columnPinningStyle`.
+ *
+ * Variables rather than inline pixels for the reason `columnSizeVars` exists:
+ * one element carries them, so the offsets of every pinned cell follow without
+ * re-rendering a single row.
+ *
+ * These are sums of `getSize()`, which is only where a column ends when every
+ * column renders at its size. A table that stretches a column to fill its
+ * container does not, so in the browser `observeColumnPinning` replaces them
+ * with the measured ones. They remain the first render's values.
+ *
+ * Pass the visible leaf columns. `getStart("start")` / `getAfter("end")` are
+ * TanStack's cumulative offsets within the pinned group.
+ */
+export function columnPinningVars(
+  columns: (PinnableColumn & {
+    getStart: (position: "start") => number;
+    getAfter: (position: "end") => number;
+  })[],
+): Record<string, string> {
+  const vars: Record<string, string> = {};
+  for (const column of columns) {
+    const pinned = column.getIsPinned();
+    if (!pinned) continue;
+    const offset =
+      pinned === "start" ? column.getStart("start") : column.getAfter("end");
+    vars[pinOffsetVar(column.id)] = `${offset}px`;
+  }
+  return vars;
+}
+
+/**
+ * The offset of a pinned header or cell, read from the variable
+ * `columnPinningVars` sets; `undefined` for a column that is not pinned.
+ * Spread it after `columnSizeStyle`, next to `columnPinningClassName`.
+ *
+ * Only the value lives here. `position: sticky` and the edge the offset
+ * applies to are classes, so they can sit behind a breakpoint: on a phone two
+ * or three pinned columns would cover the whole scroll area.
+ *
+ * A pinned column keeps the width it had. Locking it to `getSize()` took the
+ * one flexible column out of the layout, and the table stopped short of its
+ * container.
+ */
+export function columnPinningStyle(
+  column: PinnableColumn,
+): CSSProperties | undefined {
+  if (!column.getIsPinned()) return undefined;
+  return { "--pin-offset": `var(${pinOffsetVar(column.id)})` } as CSSProperties;
+}
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+/**
+ * The column pinning read from local storage, or `fallback` when it is not
+ * `{ start: string[], end: string[] }`. Local storage is user-editable and
+ * outlives the code that wrote it, and TanStack Table reads both arrays
+ * without checking them: a stored `{}` throws while it builds the header
+ * groups. A valid value is returned as is, so its identity stays stable.
+ */
+export function parseColumnPinning<
+  T extends { start: string[]; end: string[] },
+>(value: unknown, fallback: T): T {
+  if (typeof value !== "object" || value === null) return fallback;
+  const { start, end } = value as Record<string, unknown>;
+  return isStringArray(start) && isStringArray(end) ? (value as T) : fallback;
+}
+
+/**
+ * The attributes `observeColumnPinning` finds a pinned header by. Spread them
+ * on every header cell.
+ */
+export function columnPinningAttributes(column: PinnableColumn) {
+  return {
+    "data-column-id": column.id,
+    "data-pinned": column.getIsPinned() || undefined,
+  };
+}
+
+/**
+ * Keeps the offsets of the pinned columns in step with the widths the browser
+ * gave them: each pinned header starts where the ones between it and its edge
+ * end. Writes the variables of `columnPinningVars` on `table`, where they
+ * override the ones set further up, and again whenever a pinned header or the
+ * table changes size (a resize drag, the sidebar, the window).
+ *
+ * Call it in a layout effect that re-runs when the pinned, visible or ordered
+ * columns change, and return the cleanup:
+ *
+ * ```ts
+ * useLayoutEffect(() => {
+ *   if (tableRef.current) return observeColumnPinning(tableRef.current);
+ * }, [columnPinning, columnVisibility, columnOrder]);
+ * ```
+ *
+ * `table` is the `<table>` or any element around it that is inside the one
+ * carrying `columnPinningVars`. The headers need `columnPinningAttributes`.
+ */
+export function observeColumnPinning(table: HTMLElement): () => void {
+  const headers = (side: "start" | "end") => [
+    ...table.querySelectorAll<HTMLElement>(
+      `thead th[data-pinned="${side}"][data-column-id]`,
+    ),
+  ];
+  const written = new Set<string>();
+  const measure = () => {
+    // Each group from its edge inwards, summing as it goes.
+    for (const group of [headers("start"), headers("end").reverse()]) {
+      let offset = 0;
+      for (const header of group) {
+        const name = pinOffsetVar(header.dataset.columnId!);
+        table.style.setProperty(name, `${offset}px`);
+        written.add(name);
+        offset += header.getBoundingClientRect().width;
+      }
+    }
+  };
+  measure();
+  const observer =
+    typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+  observer?.observe(table);
+  for (const header of [...headers("start"), ...headers("end")]) {
+    observer?.observe(header);
+  }
+  return () => {
+    observer?.disconnect();
+    for (const name of written) table.style.removeProperty(name);
+  };
+}
+
+/**
+ * A pinned cell is opaque, so the cells scrolling under it do not show
+ * through, and still takes its row's tint (hover, selected, the header's).
+ *
+ * `[background-color:inherit]` rather than `bg-inherit`: `cn` reads that and
+ * the gradient as one group and drops the first, which left pinned cells
+ * without the row's colour.
+ */
+const PINNED =
+  "sm:sticky sm:z-10 sm:[background-color:inherit] sm:bg-linear-to-r sm:from-background sm:to-background sm:before:pointer-events-none sm:before:absolute sm:before:inset-0 sm:before:-z-1 sm:before:bg-inherit";
+
+/**
+ * The classes of a pinned header or cell, next to `columnPinningStyle`;
+ * `undefined` for a column that is not pinned. Pinning starts at `sm`: below
+ * it the column scrolls with the others.
+ *
+ * The edge of the pinned group is always drawn. A start-pinned cell already
+ * ends in the row's column separator; an end-pinned cell draws the same line
+ * on its left as a shadow, which sits on top of its neighbour's separator
+ * instead of doubling it.
+ */
+export function columnPinningClassName(
+  column: PinnableColumn,
+): string | undefined {
+  const pinned = column.getIsPinned();
+  if (!pinned) return undefined;
+  return pinned === "start"
+    ? `${PINNED} sm:left-(--pin-offset)`
+    : `${PINNED} sm:right-(--pin-offset) sm:shadow-[-1px_0_0_var(--border)]`;
 }
