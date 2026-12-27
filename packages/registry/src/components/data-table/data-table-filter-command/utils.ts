@@ -1,7 +1,12 @@
 import {
   ARRAY_DELIMITER,
+  escapeOperatorText,
+  LITERAL_PREFIX,
+  OPERATOR_PREFIXES,
   RANGE_DELIMITER,
+  readOperatorPrefix,
   SLIDER_DELIMITER,
+  splitOperator,
 } from "@dtf/registry/lib/delimiters";
 import { isArrayOfDates } from "@dtf/registry/lib/is-array";
 import type {
@@ -42,18 +47,46 @@ function quoteIfNeeded(val: string | number | boolean | undefined): string {
   return str;
 }
 
+/**
+ * The word being typed, split at its operator: `level:!err` on a field that
+ * takes `!` is `{ word: "level:err", prefix: "!" }`. The suggestions are
+ * matched against the word without the operator, and the operator is put back
+ * in front of the one that is picked.
+ *
+ * A field without operators is left alone, so `!` stays part of what is typed.
+ */
+export function splitCommandWordOperator({
+  word,
+  schema,
+}: {
+  word: string;
+  schema: SchemaDefinition;
+}): { word: string; prefix: string } {
+  const at = word.indexOf(":");
+  const key = at === -1 ? "" : word.slice(0, at);
+  const operators = Object.hasOwn(schema, key)
+    ? (schema[key] as FieldBuilder<unknown>)._config.operators
+    : undefined;
+  const { operator, rest } = readOperatorPrefix(word.slice(at + 1));
+  if (!operator || !operators?.includes(operator)) return { word, prefix: "" };
+  return { word: `${key}:${rest}`, prefix: OPERATOR_PREFIXES[operator] };
+}
+
 export function replaceInputByFieldType<TData>({
   prev,
   currentWord,
   optionValue,
   value,
   field,
+  operatorPrefix = "",
 }: {
   prev: string;
   currentWord: string;
   optionValue?: string | number | boolean | undefined; // FIXME: use DataTableFilterField<TData>["options"][number];
   value: string;
   field: DataTableFilterField<TData>;
+  /** The operator typed in `currentWord` (`!`), kept in front of the value. */
+  operatorPrefix?: string;
 }) {
   switch (field.type) {
     case "checkbox": {
@@ -89,7 +122,7 @@ export function replaceInputByFieldType<TData>({
   const quotedValue = quoteIfNeeded(optionValue) || value;
   const input = prev.replace(
     currentWord,
-    `${String(field.value)}:${quotedValue}`,
+    `${String(field.value)}:${operatorPrefix}${quotedValue}`,
   );
   return `${input.trim()} `;
 }
@@ -260,27 +293,112 @@ export function notEmpty<TValue>(
  * - `url:"https://example.com/path with spaces"` → [["url", "https://example.com/path with spaces"]]
  */
 export function tokenizeFilterInput(input: string): Array<[string, string]> {
-  const results: Array<[string, string]> = [];
-  const trimmed = input.trim();
+  return scanFilterTokens(input.trim(), () => false).map(({ key, value }) => [
+    key,
+    value,
+  ]);
+}
 
-  // Regex to match: key:"quoted value" or key:unquoted_value
-  // This handles:
-  // - key:"value with spaces"
-  // - key:'value with spaces' (single quotes)
-  // - key:valueWithoutSpaces
-  const regex = /(\w+):(?:"([^"]*)"|'([^']*)'|(\S+))/g;
+type FilterToken = {
+  /** Where the token starts in the input. */
+  index: number;
+  /** The whole token, as typed: `level:!error,warn`. */
+  text: string;
+  key: string;
+  /**
+   * What the field's parser is given. Without operators: the value, quotes
+   * removed. With operators: the encoded value, `!error,warn`.
+   */
+  value: string;
+};
 
+// key:"value with spaces", key:'value with spaces', key:valueWithoutSpaces
+const VALUE = /^(?:"([^"]*)"|'([^']*)'|(\S+))/;
+// only the quoted forms: on a field with operators one may follow the
+// operator, key:!"a b"
+const QUOTED = /^(?:"([^"]*)"|'([^']*)')/;
+
+/**
+ * Every `key:value` in the input, in order.
+ *
+ * `hasOperators(key)` says whether that key's field takes filter operators.
+ * For one that does not, a value is read exactly as it was before operators
+ * existed. For one that does, an unquoted value is the encoded value as is
+ * (`!error,warn`, `>=500`), and quotes make their content literal: `"!foo"` is
+ * the text `!foo`, while `!"foo bar"` negates `foo bar`.
+ */
+function scanFilterTokens(
+  input: string,
+  hasOperators: (key: string) => boolean,
+): FilterToken[] {
+  const tokens: FilterToken[] = [];
+  const keyRegex = /(\w+):/g;
   let match;
-  while ((match = regex.exec(trimmed)) !== null) {
+  while ((match = keyRegex.exec(input)) !== null) {
     const key = match[1];
-    // Value is in group 2 (double quotes), group 3 (single quotes), or group 4 (unquoted)
-    const value = match[2] ?? match[3] ?? match[4];
-    if (key && value !== undefined) {
-      results.push([key, value]);
+    const rest = input.slice(keyRegex.lastIndex);
+    let value: string | undefined;
+    let length = 0;
+    if (hasOperators(key)) {
+      const { operator, rest: operand } = readOperatorPrefix(rest);
+      const prefix = operator ? OPERATOR_PREFIXES[operator] : "";
+      const quoted = QUOTED.exec(operand);
+      const unquoted = quoted ? null : /^\S+/.exec(rest);
+      if (quoted) {
+        value = `${prefix}${escapeOperatorText(quoted[1] ?? quoted[2])}`;
+        length = prefix.length + quoted[0].length;
+      } else if (unquoted) {
+        value = unquoted[0];
+        length = unquoted[0].length;
+      }
+    } else {
+      const found = VALUE.exec(rest);
+      if (found) {
+        value = found[1] ?? found[2] ?? found[3];
+        length = found[0].length;
+      }
     }
+    // nothing after the colon: the next key is looked for after it
+    if (value === undefined) continue;
+    tokens.push({
+      index: match.index,
+      text: input.slice(match.index, keyRegex.lastIndex + length),
+      key,
+      value,
+    });
+    keyRegex.lastIndex += length;
   }
+  return tokens;
+}
 
-  return results;
+function fieldHasOperators(schema: SchemaDefinition) {
+  return (key: string) =>
+    Object.hasOwn(schema, key) &&
+    Boolean((schema[key] as FieldBuilder<unknown>)._config.operators?.length);
+}
+
+/**
+ * A filter value as command text. Quotes if it contains spaces; on a field
+ * with operators the operator stays outside the quotes (`!"foo bar"`), and a
+ * literal that starts like an operator is quoted instead of escaped
+ * (`"!foo"`, where the URL has `~!foo`).
+ */
+function serializeCommandValue(
+  fieldBuilder: FieldBuilder<unknown>,
+  value: unknown,
+): string {
+  const text = fieldBuilder._config.serialize(value);
+  if (!text || !fieldBuilder._config.operators?.length) {
+    return text ? serializeFilterValue(text) : text;
+  }
+  const { operator } = splitOperator(value);
+  const prefix = operator ? OPERATOR_PREFIXES[operator] : "";
+  const rest = text.slice(prefix.length);
+  const escaped = rest.startsWith(LITERAL_PREFIX);
+  const literal = escaped ? rest.slice(LITERAL_PREFIX.length) : rest;
+  return escaped || literal.includes(" ")
+    ? `${prefix}"${literal}"`
+    : `${prefix}${literal}`;
 }
 
 /**
@@ -308,10 +426,13 @@ export function columnFiltersParserFromSchema<TData>({
   return {
     parse: (inputValue: string) => {
       // Use tokenizer that respects quoted values
-      const tokens = tokenizeFilterInput(inputValue);
+      const tokens = scanFilterTokens(
+        inputValue.trim(),
+        fieldHasOperators(schema),
+      );
       const values = tokens.reduce(
-        (prev, [name, value]) => {
-          prev[name] = value;
+        (prev, { key, value }) => {
+          prev[key] = value;
           return prev;
         },
         {} as Record<string, string>,
@@ -355,15 +476,99 @@ export function columnFiltersParserFromSchema<TData>({
 
         if (commandDisabled || !fieldBuilder) return prev;
 
-        const serialized = fieldBuilder._config.serialize(curr.value);
-        if (!serialized) return prev;
-
         // Wrap in quotes if value contains spaces
-        const quotedValue = serializeFilterValue(serialized);
+        const quotedValue = serializeCommandValue(fieldBuilder, curr.value);
+        if (!quotedValue) return prev;
+
         return `${prev}${curr.id}:${quotedValue} `;
       }, "");
 
       return values;
     },
   };
+}
+
+/** One run of the command's text: plain, or a `key:value` the table filters by. */
+export type CommandInputSegment =
+  | { type: "text"; text: string }
+  | {
+      type: "filter";
+      text: string;
+      /**
+       * `key:` — drawn muted, the value after it is not. An operator (`!`,
+       * `>=`) is part of the value.
+       */
+      key: string;
+      /**
+       * The value does not parse for the field, so the table ignores it. That
+       * includes an operator the field does not take, like `latency:!5`.
+       */
+      invalid: boolean;
+    };
+
+/**
+ * Whether a parsed value is something `field` can filter by. Nothing parsed
+ * (or a list whose every entry failed to) is not; neither is a checkbox value
+ * outside the options the field declares, like `method:PST`. A checkbox
+ * without declared options is filled from the data, which may not have loaded
+ * the value yet, so anything goes there. An operator changes none of this: it
+ * is the value under it that is checked.
+ */
+function isFilterFor<TData>(
+  field: DataTableFilterField<TData>,
+  parsed: unknown,
+) {
+  const { value } = splitOperator(parsed);
+  const values = Array.isArray(value) ? value : [value];
+  if (value == null || values.length === 0) return false;
+  if (field.type !== "checkbox" || !field.options?.length) return true;
+  const options = new Set(field.options.map((option) => String(option.value)));
+  return values.every((v) => options.has(String(v)));
+}
+
+/**
+ * Splits the command's text into the runs the input highlights. Joining every
+ * `text` gives the input back unchanged — the highlight is drawn behind the
+ * input, so a single dropped or added character would shift it off the glyphs.
+ *
+ * Only a `key:value` whose key is one of the command's fields is a filter: the
+ * rest stays plain text (an unknown key, or a sentence for the AI command).
+ * A filter is `invalid` when the table would ignore it or match nothing by it.
+ * `currentWord` is the word being typed, which is never flagged as invalid.
+ */
+export function getCommandInputSegments<TData>({
+  input,
+  schema,
+  filterFields,
+  currentWord = "",
+}: {
+  input: string;
+  schema: SchemaDefinition;
+  filterFields: DataTableFilterField<TData>[];
+  currentWord?: string;
+}): CommandInputSegment[] {
+  const segments: CommandInputSegment[] = [];
+  const parser = columnFiltersParserFromSchema({ schema, filterFields });
+  // The tokens the parser reads, so the two cannot drift apart. That includes
+  // a key that starts mid-word: the parser has always read `a-level:error` as
+  // `level:error`, so it is drawn as the filter it is.
+  let at = 0;
+  for (const token of scanFilterTokens(input, fieldHasOperators(schema))) {
+    const { text, key, index } = token;
+    const field = filterFields?.find((f) => f.value === key);
+    if (!field) continue;
+    if (index > at) {
+      segments.push({ type: "text", text: input.slice(at, index) });
+    }
+    segments.push({
+      type: "filter",
+      text,
+      key: `${key}:`,
+      invalid:
+        text !== currentWord && !isFilterFor(field, parser.parse(text)[key]),
+    });
+    at = index + text.length;
+  }
+  if (at < input.length) segments.push({ type: "text", text: input.slice(at) });
+  return segments;
 }

@@ -54,11 +54,13 @@ describe("command box chrome", () => {
     });
 
     it(`${file} draws the closed trigger and the open box from one constant`, () => {
-      expect(classNameOf(markup, "<button\n        type=")).toContain(
-        "boxClassName",
-      );
+      // The closed trigger is a box with a button in it: a click anywhere in
+      // the box opens the command, padding included.
+      expect(
+        classNameOf(markup, '<div\n        data-slot="command-trigger"'),
+      ).toContain("boxClassName");
       // the wrapper right before the cmdk input
-      const input = markup.indexOf("<CommandPrimitive.Input");
+      const input = markup.indexOf("<DataTableFilterCommandInput");
       const wrapper = markup.lastIndexOf("<div", input);
       expect(markup.slice(wrapper, input)).toContain("boxClassName");
     });
