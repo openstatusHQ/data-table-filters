@@ -74,7 +74,8 @@ const tableSchema = createTableSchema({
   host: col.string().label("Host"),
 });
 
-// 2. Generate everything the components need
+// 2. Generate everything the components need, in a "use client" file
+//    (calling generateColumns from a server component fails at build time)
 const columns = generateColumns(tableSchema.definition);
 const filterFields = generateFilterFields(tableSchema.definition);
 

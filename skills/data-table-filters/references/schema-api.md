@@ -171,9 +171,12 @@ col.presets.pathname()
 
 ## Generators
 
-Generate TanStack Table compatible configs from schema:
+Generate TanStack Table compatible configs from schema. `generateColumns` is exported from a `"use client"` module: call it in a client file (`client.tsx`), never in a Next.js server component such as `page.tsx`, where `next build` fails with "Attempted to call generateColumns() from the server". The other generators run on both sides.
 
 ```tsx
+// client.tsx
+"use client";
+
 import {
   generateColumns,
   generateFilterFields,

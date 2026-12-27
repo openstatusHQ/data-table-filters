@@ -137,6 +137,9 @@ from the data.
   `DataTableStoreSync`. The only wrapper you add is `DataTableStoreProvider`.
 - nuqs needs **both** `<NuqsAdapter>` in the root layout and a `<Suspense>`
   boundary around the table. Missing either fails silently or crashes.
+- Call `generateColumns()` in a `"use client"` file. From a server component
+  `tsc` passes and `next build` fails with "Attempted to call generateColumns()
+  from the server".
 - Use `field.string()`, not `field.string().default("")` — the latter produces
   phantom filters.
 - The registry targets Tailwind v4. On v3, class syntax differs and things break

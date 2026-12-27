@@ -47,6 +47,8 @@ const handler = createTableMCPHandler({
   description:
     "Query HTTP request logs with filters for level, method, host, pathname, latency, status, regions, date range, sort, and cursor-based pagination (cursor, size, direction)",
   schema: mcpSchema,
+  // The columns `sort` may name; any other is refused instead of ignored.
+  sortable: ["date", "latency"],
   getData: async ({ filters }) => {
     const totalData = [...mockLive, ...mock];
     const filtered = filterData(totalData, filters);
@@ -62,7 +64,16 @@ const handler = createTableMCPHandler({
       ...row,
       date: row.date.toISOString(),
     }));
-    return { rows, total, facets };
+    // The cursor is a date: it pages the default order only. Under a sort,
+    // leave `nextCursor` out rather than hand out one that pages wrongly.
+    const last = paginated.at(-1);
+    const hasMore = !!last && sorted.some((row) => row.date < last.date);
+    const nextCursor = filters.sort
+      ? undefined
+      : hasMore && last
+        ? last.date.getTime()
+        : null;
+    return { rows, total, facets, nextCursor };
   },
 });
 
@@ -101,6 +112,7 @@ const handler = createTableMCPHandler({
   description:
     "Query HTTP request logs (Drizzle/Postgres) with filters for level, method, host, pathname, latency, status, regions, date range, sort, and cursor-based pagination (cursor, size, direction)",
   schema: mcpSchema,
+  sortable: ["date", "latency"],
   getData: async ({ filters }) => {
     const result = await drizzleHandler.execute(
       filters as Record<string, unknown>,
@@ -128,7 +140,12 @@ const handler = createTableMCPHandler({
       };
     });
 
-    return { rows, total: result.filterRowCount, facets: result.facets };
+    return {
+      rows,
+      total: result.filterRowCount,
+      facets: result.facets,
+      nextCursor: result.nextCursor,
+    };
   },
 });
 
@@ -170,17 +187,27 @@ export { handler as POST, handler as GET, handler as DELETE };
 | `description` | `string`                 | required       | Tool description (shown to agents)                               |
 | `getData`     | `(opts) => Promise<...>` | required       | Data source function                                             |
 | `name`        | `string`                 | `"data-table"` | MCP server name                                                  |
+| `sortable`    | `string[]`               | —              | Columns `sort` may name; any other is refused. Always set it     |
 | `viewUrl`     | `string`                 | —              | Absolute URL of the page showing the table; enables shared views |
 
 ## Tool Parameters (`query_table`)
 
-| Parameter | Type    | Default  | Description                                                          |
-| --------- | ------- | -------- | -------------------------------------------------------------------- |
-| `filters` | object? | `{}`     | Auto-generated from BYOS schema (includes pagination)                |
-| `format`  | enum    | `"json"` | `"json"` or `"metadata"`                                             |
-| `view`    | string? | —        | A view link to read filters from. Only offered when `viewUrl` is set |
+| Parameter    | Type      | Default  | Description                                                          |
+| ------------ | --------- | -------- | -------------------------------------------------------------------- |
+| `filters`    | object?   | `{}`     | Auto-generated from BYOS schema (includes pagination)                |
+| `format`     | enum      | `"json"` | `"json"` or `"metadata"`                                             |
+| `columns`    | string[]? | all      | Return only these columns of each row                                |
+| `facetLimit` | number?   | `20`     | Values per facet in `metadata`, most frequent first                  |
+| `view`       | string?   | —        | A view link to read filters from. Only offered when `viewUrl` is set |
 
 Pagination is handled via filter fields: `cursor` (Unix ms timestamp), `size` (rows per page, default 40), `direction` (`"prev"` or `"next"`). Sorting via `sort` (e.g. `{ id: "latency", desc: true }`).
+
+Rules that keep an agent from being silently wrong or flooded:
+
+- **Set `sortable`.** Without it `sort.id` is any string and a column `getData` does not order by returns the default order with no error. Derive it: `serializeSchema(tableSchema.definition).columns.filter((c) => c.sortable).map((c) => c.key)`. The manifest handler does this itself.
+- **Return `nextCursor` from `getData`** (`string | number | null`; `null` = last page). Results then carry it and the agent passes it back as the cursor. Only return a cursor that pages the order the rows came in; under a sort it cannot page, leave it out (`null` claims the last page).
+- `metadata` facets are cut to the `facetLimit` (default 20) most frequent values; each facet has `distinct` and, when cut, `truncated: true`. `total`/`min`/`max` cover the whole facet.
+- A value outside an enum and a sort outside `sortable` are tool errors that list what is allowed. `columns`: the manifest handler refuses a name that is not a column; `createTableMCPHandler` returns the rows with `missingColumns` / `availableColumns`, since rows cannot tell a typo from a column that is empty on the page.
 
 ## Shared Views (`viewUrl`)
 

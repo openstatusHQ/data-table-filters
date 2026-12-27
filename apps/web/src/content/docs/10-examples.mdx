@@ -217,6 +217,8 @@ Wire up `useInfiniteQuery` with `DataTableInfinite` and populate filter fields d
 
 ```tsx
 // client.tsx
+"use client";
+
 import { DataTableStoreProvider, useFilterState } from "@/lib/store";
 import { useNuqsAdapter } from "@/lib/store/adapters/nuqs";
 import {

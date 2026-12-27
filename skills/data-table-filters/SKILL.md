@@ -262,6 +262,40 @@ Map data model → `createTableSchema` + `col.*`:
 
 Presets: `col.presets.logLevel()`, `.httpStatus()`, `.duration()`, `.timestamp()`, `.traceId()`, `.pathname()`, `.httpMethod()`.
 
+> **Call `generateColumns` in a `"use client"` file, never in a server component.** It lives in a `"use client"` module (its columns carry cell renderers), so a Next.js `page.tsx` or `layout.tsx` without the directive only gets a reference to it: `tsc` passes and `next build` then fails with "Attempted to call generateColumns() from the server but generateColumns is on the client". Split the App Router files like this:
+
+```tsx
+// app/logs/table-schema.ts: no directive, so the route handler can import it too
+export const tableSchema = createTableSchema({
+  /* col.* */
+});
+```
+
+```tsx
+// app/logs/client.tsx
+"use client";
+
+const columns = generateColumns<Row>(tableSchema.definition); // module scope of the client file
+const filterFields = generateFilterFields<Row>(tableSchema.definition);
+
+export function Client() {
+  /* DataTableStoreProvider + DataTableInfinite columns={columns} */
+}
+```
+
+```tsx
+// app/logs/page.tsx: server component, renders the client file and takes nothing else from it
+export default function Page() {
+  return (
+    <Suspense>
+      <Client />
+    </Suspense>
+  );
+}
+```
+
+`createTableSchema`, `col`, `generateFilterFields`, `generateFilterSchema` and `generateSheetFields` have no directive and run on the server as well.
+
 See [references/schema-api.md](references/schema-api.md).
 
 ## Auto-Infer (Zero-Config from JSON)
@@ -364,6 +398,7 @@ Key points:
 
 ## Troubleshooting
 
+- **`Attempted to call generateColumns() from the server`** (at `next build`, after `tsc` passed): the call sits in a server component. Move it into a `"use client"` file — see Schema Generation.
 - **Missing CSS vars**: Core injects `--color-success/warning/error/info`. Check cssVars applied to CSS.
 - **Import path mismatches**: shadcn CLI rewrites `@/` paths per `components.json` aliases.
 - **nuqs: silent failure or crash**: Two required setup steps — `<NuqsAdapter>` in root layout AND `<Suspense>` around the table component. See [references/store-adapters.md](references/store-adapters.md).

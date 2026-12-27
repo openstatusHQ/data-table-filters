@@ -220,6 +220,12 @@ col.record().sheetOnly()    // hidden + notFilterable + enableHiding: false
 
 The schema drives four generators that produce everything the table components need.
 
+> **Call `generateColumns` in a `"use client"` file.** The columns carry cell
+> renderers, so the generator lives in a client module: called from a server
+> component (a `page.tsx` without the directive), `tsc` passes and `next build`
+> fails with "Attempted to call generateColumns() from the server". Keep the
+> schema in its own file and call the generators from your client component.
+
 ```tsx
 import {
   generateColumns,
