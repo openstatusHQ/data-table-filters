@@ -238,4 +238,36 @@ describe("sortData", () => {
       ),
     ).toBe("bceda");
   });
+
+  // Regression: the sort ran in place, so the caller's filtered rows came
+  // back reordered and everything read from them afterwards saw the sort.
+  it("leaves the rows it was given in their order", () => {
+    const input = [...rows];
+    const sorted = sortData(input, { id: "latency", desc: false });
+    expect(sorted).not.toBe(input);
+    expect(uuids(input)).toBe("abcde");
+  });
+
+  // Rows every sort leaves tied are answered -1 (see the REMINDER in
+  // `sortData`), so where they land is the engine's doing. Pinned here so a
+  // change to it is seen: under two sorts on low-cardinality columns most
+  // rows tie.
+  it("keeps the order of rows that every sort leaves tied", () => {
+    const tied = [
+      { uuid: "a", status: 200, method: "GET" },
+      { uuid: "b", status: 500, method: "GET" },
+      { uuid: "c", status: 200, method: "GET" },
+      { uuid: "d", status: 200, method: "POST" },
+      { uuid: "e", status: 500, method: "GET" },
+      { uuid: "f", status: 200, method: "GET" },
+    ] as unknown as ColumnSchema[];
+    const sorts = [
+      { id: "status", desc: false },
+      { id: "method", desc: false },
+    ];
+    const first = uuids(sortData(tied, sorts));
+    expect(first).toBe("fcadeb");
+    // The same request answers the same order every time.
+    expect(uuids(sortData(tied, sorts))).toBe(first);
+  });
 });

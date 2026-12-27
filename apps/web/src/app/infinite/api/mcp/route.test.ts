@@ -84,6 +84,23 @@ describe("POST /infinite/api/mcp", () => {
     expect(result).not.toHaveProperty("nextCursor");
   });
 
+  // A date cursor only pages forward through the default order. Paging
+  // backwards has no next page to point at, and `null` would say "last page".
+  it("offers no cursor when paging backwards", async () => {
+    const first = await rows({ filters: { size: 5 } });
+    const second = await rows({
+      filters: { size: 5, cursor: first.nextCursor },
+    });
+    // Everything newer than the second page's first row: the first page.
+    const cursor = Date.parse(second.rows[0].date);
+    const result = await rows({ filters: { direction: "prev", cursor } });
+    expect(result.rows.length).toBeGreaterThanOrEqual(first.rows.length);
+    expect(result.rows.every((row) => Date.parse(row.date) > cursor)).toBe(
+      true,
+    );
+    expect(result).not.toHaveProperty("nextCursor");
+  });
+
   // Regression: an unknown sort column was accepted and the rows came back
   // in the default order.
   it("refuses a sort on a column the table does not sort by", async () => {
