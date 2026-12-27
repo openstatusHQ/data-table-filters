@@ -13,3 +13,9 @@ packages/registry/src/lib/mcp-app/table-view-html.ts
 
 # Managed by pnpm
 pnpm-lock.yaml
+
+# plugin eval output
+evals/results
+
+# Local Claude Code settings (ignored by git)
+.claude/settings.local.json

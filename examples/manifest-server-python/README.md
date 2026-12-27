@@ -93,6 +93,7 @@ pnpm --filter @dtf/registry conformance http://127.0.0.1:8787/api/orders/schema
 | `input`                            | Case-insensitive substring, wildcards literal                                    |
 | `slider`                           | `?amount=100-500`, inclusive; a single value is a one-point range                |
 | `timerange`                        | `?created_at=<ms>-<ms>`, inclusive; a single value is that day in UTC            |
+| Filter operators (spec 0.1.0)      | `?status=!paid`, `?customer==Ada Hopper`, `?amount=>=100`; `~` marks a literal   |
 | `sort`                             | `?sort=<key>.<asc\|desc>` on sortable columns; anything else uses the default    |
 | `size`                             | Default 40, clamped to 1 to 200                                                  |
 | Forward cursor                     | Keyset over (sort column, `id`), or epoch ms in timestamp mode                   |

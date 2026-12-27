@@ -686,6 +686,182 @@ export const conformanceCases: readonly ConformanceCase[] = [
     value: { "content-type": "text/html" },
     expect: ALL_IDS,
   },
+
+  // ── operators: `not` is the exact complement ─────────────────────────────
+  {
+    // error is rows 1 and 4.
+    id: "operator-not/enum-checkbox-one-value",
+    key: "level",
+    value: { operator: "not", value: ["error"] },
+    expect: [2, 3, 5, 6, 7, 8],
+  },
+  {
+    // error is 1 and 4, warn is 2 and 6.
+    id: "operator-not/enum-checkbox-two-values",
+    key: "level",
+    value: { operator: "not", value: ["error", "warn"] },
+    expect: [3, 5, 7, 8],
+  },
+  {
+    // The complement of THE case: 200 is 1, 6, 8 and 500 is 4.
+    id: "operator-not/number-checkbox-two-values",
+    key: "status",
+    value: { operator: "not", value: [200, 500] },
+    expect: [2, 3, 5, 7],
+  },
+  {
+    id: "operator-not/number-checkbox-values-as-strings",
+    key: "status",
+    value: { operator: "not", value: ["200", "500"] },
+    expect: [2, 3, 5, 7],
+  },
+  {
+    id: "operator-not/boolean-checkbox",
+    key: "active",
+    value: { operator: "not", value: [true] },
+    expect: [2, 4, 6, 8],
+  },
+  {
+    // ams is in rows 1, 3 and 6. Row 4's empty array overlaps nothing, so the
+    // complement keeps it.
+    id: "operator-not/array-checkbox-keeps-the-empty-array",
+    key: "regions",
+    value: { operator: "not", value: ["ams"] },
+    expect: [2, 4, 5, 7, 8],
+  },
+  {
+    // 200 is in rows 1, 3, 6 and 8.
+    id: "operator-not/number-array-checkbox",
+    key: "codes",
+    value: { operator: "not", value: [200] },
+    expect: [2, 4, 5, 7],
+  },
+  {
+    // "example" is in every name but rows 5 and 7, row 2 in upper case.
+    id: "operator-not/input-string-does-not-contain",
+    key: "name",
+    value: { operator: "not", value: "example" },
+    expect: [5, 7],
+    corpus: "ascii-ci",
+  },
+  {
+    // 443 is rows 1, 4 and 7.
+    id: "operator-not/input-number",
+    key: "port",
+    value: { operator: "not", value: 443 },
+    expect: [2, 3, 5, 6, 8],
+  },
+  {
+    id: "operator-not/inactive-empty-array",
+    key: "level",
+    value: { operator: "not", value: [] },
+    expect: ALL_IDS,
+  },
+
+  // ── operators: `is` / `isNot` are an exact match on a string ─────────────
+  {
+    id: "operator-is/input-string-exact",
+    key: "name",
+    value: { operator: "is", value: "alpha.example.com" },
+    expect: [1],
+  },
+  {
+    // A substring of six names and equal to none of them.
+    id: "operator-is/input-string-is-not-a-substring-match",
+    key: "name",
+    value: { operator: "is", value: "example" },
+    expect: [],
+  },
+  {
+    id: "operator-is-not/input-string",
+    key: "name",
+    value: { operator: "isNot", value: "alpha.example.com" },
+    expect: [2, 3, 4, 5, 6, 7, 8],
+  },
+
+  // ── operators: comparisons on a number ───────────────────────────────────
+  {
+    // Ports: 443, 80, 8080, 443, 5, 1500, 443, 22.
+    id: "operator-compare/input-number-gt-is-strict",
+    key: "port",
+    value: { operator: "gt", value: 443 },
+    expect: [3, 6],
+  },
+  {
+    id: "operator-compare/input-number-gte-includes-the-bound",
+    key: "port",
+    value: { operator: "gte", value: 443 },
+    expect: [1, 3, 4, 6, 7],
+  },
+  {
+    id: "operator-compare/input-number-lt-is-strict",
+    key: "port",
+    value: { operator: "lt", value: 80 },
+    expect: [5, 8],
+  },
+  {
+    id: "operator-compare/input-number-lte-includes-the-bound",
+    key: "port",
+    value: { operator: "lte", value: 80 },
+    expect: [2, 5, 8],
+  },
+  {
+    // Latencies: 100, 250, 500, 1500, 2500, 3000, 4000, 5000.
+    id: "operator-compare/slider-gt-is-strict",
+    key: "latency",
+    value: { operator: "gt", value: 2500 },
+    expect: [6, 7, 8],
+  },
+  {
+    id: "operator-compare/slider-gte-includes-the-bound",
+    key: "latency",
+    value: { operator: "gte", value: 2500 },
+    expect: [5, 6, 7, 8],
+  },
+  {
+    id: "operator-compare/slider-lt-is-strict",
+    key: "latency",
+    value: { operator: "lt", value: 250 },
+    expect: [1],
+  },
+  {
+    id: "operator-compare/slider-lte-includes-the-bound",
+    key: "latency",
+    value: { operator: "lte", value: 250 },
+    expect: [1, 2],
+  },
+  {
+    id: "operator-compare/value-as-string",
+    key: "latency",
+    value: { operator: "gte", value: "2500" },
+    expect: [5, 6, 7, 8],
+  },
+
+  // ── operators: one the filter type does not take is not a filter ─────────
+  {
+    id: "operator-invalid/compare-on-a-checkbox",
+    key: "level",
+    value: { operator: "gt", value: ["error"] },
+    expect: ALL_IDS,
+  },
+  {
+    id: "operator-invalid/not-on-a-slider",
+    key: "latency",
+    value: { operator: "not", value: [100, 500] },
+    expect: ALL_IDS,
+  },
+  {
+    id: "operator-invalid/exact-match-on-a-number-input",
+    key: "port",
+    value: { operator: "is", value: 443 },
+    expect: ALL_IDS,
+  },
+  {
+    id: "operator-invalid/any-operator-on-a-timerange",
+    key: "createdAt",
+    value: { operator: "gt", value: jan(3) },
+    expect: ALL_IDS,
+  },
 ];
 
 // ── What the corpus reaches, derived ────────────────────────────────────────
@@ -758,18 +934,26 @@ function opOfSpec(spec: FilterSpec): FilterOp["op"] {
   return op.op;
 }
 
-/** The ops reachable from the conformance schema. Derived, never hardcoded. */
-const REACHABLE_OPS: ReadonlySet<FilterOp["op"]> = new Set(
-  corpusSpecs.map(opOfSpec),
-);
+/**
+ * The ops reachable from the conformance schema. The plain ones are derived,
+ * never hardcoded; `not` and `compare` come from an operator on the value, and
+ * the schema has the checkbox and number columns that take one.
+ */
+const REACHABLE_OPS: ReadonlySet<FilterOp["op"]> = new Set<FilterOp["op"]>([
+  ...corpusSpecs.map(opOfSpec),
+  "not",
+  "compare",
+]);
 
 /**
  * The op a case exercises, or `null` when the case's key has no filter at all
- * (the `record` column).
+ * (the `record` column). A case whose value is inactive exercises the op its
+ * column would emit.
  */
 function opOfCase(testCase: ConformanceCase): FilterOp["op"] | null {
   const spec = corpusFilters.spec(testCase.key);
-  return spec ? opOfSpec(spec) : null;
+  if (!spec) return null;
+  return normalize(spec, testCase.value)?.op ?? opOfSpec(spec);
 }
 
 // ── The compile-time upper bound: what ColBuilder permits ───────────────────
@@ -848,7 +1032,7 @@ const ALL_FILTER_TYPES = {
   timerange: true,
 } as const satisfies Record<FilterType, true>;
 
-/** Exhaustive over `FilterOp`. A seventh op fails to compile here. */
+/** Exhaustive over `FilterOp`. A new op fails to compile here. */
 const ALL_OPS = {
   substring: true,
   equals: true,
@@ -856,6 +1040,8 @@ const ALL_OPS = {
   overlaps: true,
   numberRange: true,
   dateRange: true,
+  not: true,
+  compare: true,
 } as const satisfies Record<FilterOp["op"], true>;
 
 // ── Rendering ───────────────────────────────────────────────────────────────

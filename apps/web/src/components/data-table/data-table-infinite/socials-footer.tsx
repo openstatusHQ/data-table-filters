@@ -92,7 +92,7 @@ const hotkeys = [
   { key: "B", description: "Toggle sidebar controls" },
   {
     key: "U",
-    description: "Reset column (order, visibility)",
+    description: "Reset column (order, visibility, pinning)",
   },
   {
     key: "J",

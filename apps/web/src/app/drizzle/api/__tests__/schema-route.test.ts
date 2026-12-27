@@ -1,3 +1,5 @@
+import { filterSchema } from "@/app/infinite/filter-schema";
+import { FILTER_OPERATORS } from "@dtf/registry/lib/delimiters";
 import { parseTableManifest } from "@dtf/registry/lib/table-schema";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -68,6 +70,26 @@ describe("GET /drizzle/api/schema", () => {
       chart: true,
       backwardPagination: true,
     });
+  });
+
+  // The list route reads `?level=!error` and `?sort=latency.desc,date.asc`:
+  // its search params come from `filterSchema`, which is checked here so the
+  // manifest cannot claim more than the route parses.
+  it("declares the operators and the sort list the list route parses", async () => {
+    const wire = (await (await GET(request())).json()) as { version: string };
+    // Both are spec 0.1.0, so the manifest has to say it is one.
+    expect(wire.version).toBe("0.1.0");
+
+    const { capabilities } = parseTableManifest(wire);
+    expect(capabilities.multiSort).toBe(true);
+    expect(capabilities.filterOperators).toEqual(FILTER_OPERATORS);
+
+    const fields = filterSchema.definition;
+    expect(fields.sort._config.type).toBe("multiSort");
+    const taken = new Set(
+      Object.values(fields).flatMap((field) => field._config.operators ?? []),
+    );
+    expect([...taken].sort()).toEqual([...FILTER_OPERATORS].sort());
   });
 
   it("carries the schema's columns, including the primary key", async () => {

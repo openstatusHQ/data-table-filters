@@ -13,6 +13,13 @@ export interface GetDataResult<R = Record<string, unknown>> {
   rows: R[];
   total: number;
   facets?: Record<string, FacetMetadataSchema>;
+  /**
+   * What the next call passes as its cursor to get the page after this one,
+   * or `null` when this is the last page. When set (also to `null`), results
+   * carry it as `nextCursor`, so an agent pages without having to know which
+   * column the cursor is made from.
+   */
+  nextCursor?: string | number | null;
 }
 
 export interface TableMCPConfig<
@@ -23,6 +30,12 @@ export interface TableMCPConfig<
   getData: (options: GetDataOptions<T>) => Promise<GetDataResult<R>>;
   description: string;
   name?: string;
+  /**
+   * The columns `sort` may name. The tool then lists them and refuses any
+   * other; without it `sort.id` is any string, and a column `getData` does
+   * not sort by comes back in the default order with no error.
+   */
+  sortable?: readonly string[];
   /**
    * The page in your app where people see this table, as an absolute URL
    * (`https://app.example.com/logs`). When set, every result carries a

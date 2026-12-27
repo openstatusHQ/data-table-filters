@@ -6,6 +6,7 @@ import {
 import { bucketChartData } from "@dtf/registry/lib/data-table/chart-data";
 import { evaluateIntervalMs } from "@dtf/registry/lib/data-table/interval";
 import { defineFilters } from "@dtf/registry/lib/filters";
+import { toSortList } from "@dtf/registry/lib/store/schema/field";
 import type {
   ColumnSchema,
   FacetMetadataSchema,
@@ -39,17 +40,42 @@ export const facetKeys = filters.specs
   .filter((spec) => spec.type !== "timerange")
   .map((spec) => spec.key);
 
-export function sortData(data: ColumnSchema[], sort: SearchParamsType["sort"]) {
-  if (!sort) return data;
-  return data.sort((a, b) => {
-    if (sort.desc) {
-      // @ts-ignore
-      return a?.[sort.id] < b?.[sort.id] ? 1 : -1;
-    } else {
-      // @ts-ignore
-      return a?.[sort.id] > b?.[sort.id] ? 1 : -1;
+/**
+ * Orders by every given sort, the first being the primary: one sort (the
+ * `field.sort()` value) or a list of them (`field.multiSort()`).
+ *
+ * Returns a new array and leaves `data` as it was: the routes go on to read
+ * the filtered rows (facets, the chart) after sorting them.
+ */
+export function sortData(
+  data: ColumnSchema[],
+  sort:
+    | { id: string; desc: boolean }
+    | readonly { id: string; desc: boolean }[]
+    | null,
+) {
+  const sorts = toSortList(sort);
+  if (sorts.length === 0) return data;
+  const rows: Record<string, unknown>[] = [...data];
+  rows.sort((a, b) => {
+    for (const { id, desc } of sorts) {
+      const order = compareCells(a[id], b[id]);
+      if (order !== 0) return desc ? -order : order;
     }
+    // REMINDER: rows every sort leaves tied are answered -1, not 0: the
+    // single sort never answered "equal", and a single-sort request keeps
+    // returning the rows in the order it always did.
+    return -1;
   });
+  return rows as ColumnSchema[];
+}
+
+/** Ascending; an empty cell (`null`, `undefined`) sorts below every value. */
+function compareCells(left: unknown, right: unknown): number {
+  if (left == null || right == null) {
+    return left == null ? (right == null ? 0 : -1) : 1;
+  }
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 export function percentileData(data: ColumnSchema[]): ColumnSchema[] {

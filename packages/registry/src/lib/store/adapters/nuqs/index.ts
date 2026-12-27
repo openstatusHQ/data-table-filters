@@ -143,7 +143,13 @@ export function useNuqsAdapter<T extends Record<string, unknown>>(
         // Convert undefined values to null for nuqs
         const nuqsPartial: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(partial)) {
-          nuqsPartial[key] = value === undefined ? null : value;
+          // An empty `field.multiSort()` list is no sort: `null` removes the
+          // parameter, where an empty list would leave `?sort=` behind.
+          const emptySort =
+            schema[key]?._config.type === "multiSort" &&
+            Array.isArray(value) &&
+            value.length === 0;
+          nuqsPartial[key] = value === undefined || emptySort ? null : value;
         }
 
         setNuqsStateRef.current((prev) => ({ ...prev, ...nuqsPartial }));

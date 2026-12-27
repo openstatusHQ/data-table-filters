@@ -41,14 +41,17 @@ by Prettier, so a file is formatted before it is locked.
    `$id`, `title` and `properties.version.const` to the new version, then make
    the spec change.
 3. **Bump the code**: `TABLE_MANIFEST_VERSION` and `TABLE_MANIFEST_SCHEMA_URL`
-   in `packages/registry/src/lib/table-schema/manifest.ts`.
+   in `packages/registry/src/lib/table-schema/manifest.ts`. After a breaking
+   bump, also add the new version's condition to `lowestManifestVersion` (see
+   [below](#the-version-a-manifest-carries)).
 4. **Migrate older shapes**: when the shape changed (a breaking change), add
    a step in `parseTableManifest` that brings the older versions forward, so
    every published version within the current major is still read.
 5. **Add frozen fixtures**: `packages/registry/src/lib/table-schema/__fixtures__/manifest-spec/v<new>/`
    with at least `minimal.json` (required fields only) and `full.json` (every
    optional field). Build them once with `createTableManifest` in a scratch
-   script, check them by hand, and commit the JSON. Never edit an older
+   script, set `version` to the new version where it stamped an older one,
+   check them by hand, and commit the JSON. Never edit an older
    version's fixtures: they are what proves old endpoints are still read.
 6. **Lock the new file**, after formatting it:
 
@@ -75,3 +78,27 @@ by Prettier, so a file is formatted before it is locked.
    DATABASE_URL= pnpm turbo test
    pnpm --filter @dtf/registry conformance <manifest-url>
    ```
+
+## The version a manifest carries
+
+`createTableManifest` stamps the **lowest published version that can express
+the manifest**, not `TABLE_MANIFEST_VERSION`. `lowestManifestVersion` in
+`manifest.ts` is the rule:
+
+| The manifest declares                      | `version` |
+| ------------------------------------------ | --------- |
+| Neither of the two below                   | `0.0.1`   |
+| A non-empty `capabilities.filterOperators` | `0.1.0`   |
+| `capabilities.multiSort: true`             | `0.1.0`   |
+
+An endpoint is upgraded independently of its clients, and while the major is
+`0` a client refuses a newer minor. If every manifest said `0.1.0`, updating
+the package on an endpoint would blank every installed `0.0.x` table, for a
+manifest that uses nothing `0.1.0` added. With this rule an endpoint only
+moves to `0.1.0` when it starts declaring one of those capabilities, which is
+the point at which its clients have to be updated first.
+
+When a breaking version adds something a manifest can declare, add that
+condition to `lowestManifestVersion` and a row to this table. A hand-written
+manifest follows the same rule: send the lowest version that has every field
+you use.

@@ -1,3 +1,4 @@
+import { isOperatorValue } from "@dtf/registry/lib/delimiters";
 import type {
   FieldConfig,
   SchemaDefinition,
@@ -29,6 +30,14 @@ function deserializeValue(
   config: FieldConfig<unknown>,
   value: unknown,
 ): unknown {
+  // `{ operator, value }`: the value under the operator is the field's own.
+  if (config.operators?.length && isOperatorValue(value)) {
+    return {
+      operator: value.operator,
+      value: deserializeValue({ ...config, operators: undefined }, value.value),
+    };
+  }
+
   if (config.type === "timestamp" && typeof value === "number") {
     return new Date(value);
   }

@@ -5,6 +5,7 @@ import {
   isStructuredQuery,
   parseAIResponse,
 } from "@dtf/registry/lib/ai";
+import type { FilterOperator } from "@dtf/registry/lib/delimiters";
 import type { TableSchemaDefinition } from "@dtf/registry/lib/table-schema";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
@@ -23,6 +24,11 @@ export type UseAIFiltersOptions = {
   onStart?: () => void;
   /** Called when the stream ends, regardless of validation success — use for cleanup */
   onComplete?: () => void;
+  /**
+   * The filter operators accepted in the response. Only matters when the
+   * endpoint was created with the same `operators`; omitted means none.
+   */
+  operators?: readonly FilterOperator[];
 };
 
 export function useAIFilters({
@@ -33,11 +39,12 @@ export function useAIFilters({
   onError,
   onStart,
   onComplete,
+  operators,
 }: UseAIFiltersOptions) {
   const prevRef = useRef<Record<string, unknown>>({});
   const outputSchema = useMemo(
-    () => generateAIOutputSchema(tableSchema),
-    [tableSchema],
+    () => generateAIOutputSchema(tableSchema, { operators }),
+    [tableSchema, operators],
   );
 
   const { submit, object, isLoading, error } = useObject({
@@ -49,6 +56,7 @@ export function useAIFilters({
         const validated = parseAIResponse(
           tableSchema,
           object as Record<string, unknown>,
+          { operators },
         );
         if (validated) {
           onFinish(validated);

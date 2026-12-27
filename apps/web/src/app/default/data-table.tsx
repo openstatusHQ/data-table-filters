@@ -10,6 +10,10 @@ import {
   TableHeader,
   TableRow,
 } from "@dtf/registry/components/custom/table";
+import {
+  columnHeaderCellClassName,
+  DataTableColumnHeader,
+} from "@dtf/registry/components/data-table/data-table-column-header";
 import { DataTableFilterCommand } from "@dtf/registry/components/data-table/data-table-filter-command";
 import { DataTableFilterControls } from "@dtf/registry/components/data-table/data-table-filter-controls";
 import { DataTableProvider } from "@dtf/registry/components/data-table/data-table-provider";
@@ -81,6 +85,10 @@ export function DataTable<TData extends RowData>({
       onColumnFiltersChange: setColumnFilters,
       onSortingChange: setSorting,
       onPaginationChange: setPagination,
+      // This table has no pinned columns. The feature comes with the shared
+      // feature set, so it is switched off: `getCanPin()` is false, and the
+      // header menu and the view options offer no pinning.
+      enableColumnPinning: false,
       // Enable global filtering support
       enableFilters: true,
       enableColumnFilters: true,
@@ -138,13 +146,24 @@ export function DataTable<TData extends RowData>({
                   >
                     {headerGroup.headers.map((header) => {
                       return (
-                        <TableHead key={header.id}>
-                          {header.isPlaceholder
-                            ? null
-                            : flexRender(
-                                header.column.columnDef.header,
-                                header.getContext(),
-                              )}
+                        <TableHead
+                          key={header.id}
+                          className={columnHeaderCellClassName}
+                        >
+                          {header.isPlaceholder ? null : typeof header.column
+                              .columnDef.header === "string" ? (
+                            // A plain label gets the column menu too (without sorting).
+                            <DataTableColumnHeader
+                              column={header.column}
+                              title={header.column.columnDef.header}
+                              plainLabel
+                            />
+                          ) : (
+                            flexRender(
+                              header.column.columnDef.header,
+                              header.getContext(),
+                            )
+                          )}
                         </TableHead>
                       );
                     })}

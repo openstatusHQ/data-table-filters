@@ -1,5 +1,6 @@
 import type { FacetMetadataSchema } from "@dtf/registry/lib/data-table/types";
 import { defineFilters } from "@dtf/registry/lib/filters";
+import { toSortList } from "@dtf/registry/lib/store/schema/field";
 import {
   createTableSchema,
   resolveColumn,
@@ -30,24 +31,35 @@ export function filterGenericData(
  */
 export function sortGenericData(
   data: Record<string, unknown>[],
-  sort: { id: string; desc: boolean } | null,
+  // One sort, or a list of them with the primary first: each one decides
+  // between the rows the ones before it left tied.
+  sort:
+    | { id: string; desc: boolean }
+    | readonly { id: string; desc: boolean }[]
+    | null,
 ): Record<string, unknown>[] {
-  if (!sort) return data;
+  const sorts = toSortList(sort);
+  if (sorts.length === 0) return data;
   return [...data].sort((a, b) => {
-    const aVal = a[sort.id];
-    const bVal = b[sort.id];
-
-    // Handle nullish values
-    if (aVal == null && bVal == null) return 0;
-    if (aVal == null) return sort.desc ? 1 : -1;
-    if (bVal == null) return sort.desc ? -1 : 1;
-
-    // Compare
-    if (sort.desc) {
-      return aVal < bVal ? 1 : aVal > bVal ? -1 : 0;
+    for (const { id, desc } of sorts) {
+      const order = compareValues(a[id], b[id], desc);
+      if (order !== 0) return order;
     }
-    return aVal > bVal ? 1 : aVal < bVal ? -1 : 0;
+    return 0;
   });
+}
+
+function compareValues(aVal: unknown, bVal: unknown, desc: boolean): number {
+  // Handle nullish values
+  if (aVal == null && bVal == null) return 0;
+  if (aVal == null) return desc ? 1 : -1;
+  if (bVal == null) return desc ? -1 : 1;
+
+  // Compare
+  if (desc) {
+    return aVal < bVal ? 1 : aVal > bVal ? -1 : 0;
+  }
+  return aVal > bVal ? 1 : aVal < bVal ? -1 : 0;
 }
 
 /**

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: one-prompt-table
+description: >
+  A fresh Next.js app with shadcn/ui (Base UI) and a JSON file of request logs.
+  One prompt asks for a filterable logs page, without naming a library.
+context:
+  scaffold_script: fixture.sh

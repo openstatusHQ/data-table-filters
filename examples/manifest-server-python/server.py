@@ -24,6 +24,7 @@ import hashlib
 import hmac
 import json
 import random
+import re
 import sqlite3
 import sys
 import threading
@@ -41,6 +42,23 @@ ARRAY_DELIMITER = ","  # checkbox: ?status=paid,shipped
 SLIDER_DELIMITER = "-"  # slider:   ?amount=100-300 (inclusive)
 RANGE_DELIMITER = "-"  # timerange: ?created_at=<ms>-<ms> (inclusive)
 SORT_DELIMITER = "."  # sort:     ?sort=amount.desc
+
+# Filter operators (spec 0.1.0): a prefix on the value, `?status=!paid,shipped`,
+# `?amount=>=100`. Longest first, so `!=x` is isNot and not `!` of `=x`.
+OPERATOR_PREFIXES = [
+    ("!=", "isNot"), (">=", "gte"), ("<=", "lte"),
+    ("!", "not"), ("=", "is"), (">", "gt"), ("<", "lt"),
+]  # fmt: skip
+# `?customer=~!ada` is the literal text "!ada" on a column that takes operators.
+LITERAL_PREFIX = "~"
+COMPARISONS = {"gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
+# A comparison takes exactly one number, and anything else is not a filter:
+# `?amount=>=100-500` is not `>=100`. The spec does not fix how a number is
+# written; this server takes plain decimals (ONE_NUMBER in delimiters.ts),
+# where `float` alone would also take "1e3", "+5" and " 5".
+ONE_NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+# What the manifest declares in `capabilities.filterOperators`.
+FILTER_OPERATORS = ["not", "is", "isNot", "gt", "gte", "lt", "lte"]
 
 # Reserved request params (contract.ts REQUEST_PARAMS). Never filters.
 RESERVED_PARAMS = frozenset({"cursor", "direction", "size", "sort", "uuid", "live"})
@@ -205,7 +223,7 @@ FACETED_KEYS = [
 
 def build_manifest(api_key: str | None) -> dict[str, Any]:
     return {
-        "version": "0.0.1",
+        "version": "0.1.0",
         "schema": {"version": 1, "columns": COLUMNS},
         "primaryKey": PRIMARY_KEY,
         "rowLabel": "{id} · {customer}",
@@ -218,6 +236,7 @@ def build_manifest(api_key: str | None) -> dict[str, Any]:
             "chart": False,
             "backwardPagination": False,
             "actions": False,
+            "filterOperators": FILTER_OPERATORS,
         },
         "defaults": {
             "sort": {"id": DEFAULT_SORT[0], "desc": DEFAULT_SORT[1]},
@@ -351,6 +370,32 @@ def _day_bounds_utc(ms: int) -> tuple[int, int]:
     return start, start + 86_400_000 - 1
 
 
+def operators_for(filter_type: str, kind: str) -> frozenset[str]:
+    """The operators a filter type takes (filterOperatorsFor in normalize.ts)."""
+    if filter_type == "checkbox":
+        return frozenset({"not"})
+    if filter_type == "input":
+        if kind == "number":
+            return frozenset({"not", "gt", "gte", "lt", "lte"})
+        return frozenset({"not", "is", "isNot"})
+    if filter_type == "slider":
+        return frozenset({"gt", "gte", "lt", "lte"})
+    return frozenset()  # timerange
+
+
+def split_operator(raw: str) -> tuple[str | None, str]:
+    """`">=100"` -> ("gte", "100"); no prefix -> (None, raw). A `~` after the
+    prefix (or first, without one) marks the rest as literal and is dropped."""
+    operator = None
+    for prefix, name in OPERATOR_PREFIXES:
+        if raw.startswith(prefix):
+            operator, raw = name, raw[len(prefix) :]
+            break
+    if raw.startswith(LITERAL_PREFIX):
+        raw = raw[len(LITERAL_PREFIX) :]
+    return operator, raw
+
+
 def parse_filter(key: str, raw: str) -> Condition | None:
     """Turn one query param into a SQL condition, or None when inactive.
 
@@ -361,6 +406,43 @@ def parse_filter(key: str, raw: str) -> Condition | None:
     filter_type = column["filter"]["type"]
     kind = column["kind"]
     ident = f'"{column["key"]}"'
+
+    allowed = operators_for(filter_type, kind)
+    if not allowed:
+        # No operators on this filter type: the value is read as it always was.
+        return _plain_filter(column, raw)
+
+    operator, value = split_operator(raw)
+    if operator is None:
+        return _plain_filter(column, value)
+    # An operator this filter type does not take is not a filter, and neither
+    # is one with nothing after it.
+    if operator not in allowed or value == "":
+        return None
+
+    if operator in COMPARISONS:
+        number = _as_number(value) if ONE_NUMBER.fullmatch(value) else None
+        if number is None:
+            return None
+        return Condition(key, filter_type, f"{ident} {COMPARISONS[operator]} ?", [number])
+
+    if operator in ("is", "isNot"):
+        plain: Condition | None = Condition(key, filter_type, f"{ident} = ?", [value])
+    else:
+        plain = _plain_filter(column, value)
+    if plain is None or operator == "is":
+        return plain
+    # The exact complement: a NULL cell makes the condition NULL, and NOT NULL
+    # would drop the row. `ifnull(..., 0)` reads "unknown" as "does not match".
+    return Condition(key, filter_type, f"NOT ifnull(({plain.sql}), 0)", plain.params)
+
+
+def _plain_filter(column: dict[str, Any], raw: str) -> Condition | None:
+    """A value without an operator, as in spec 0.0.x."""
+    key = column["key"]
+    filter_type = column["filter"]["type"]
+    kind = column["kind"]
+    ident = f'"{key}"'
 
     if raw == "":
         return None

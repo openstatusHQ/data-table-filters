@@ -3,11 +3,18 @@
 import { TextShimmer } from "@dtf/registry/components/data-table/data-table-filter-command-ai/text-shimmer";
 import { useAIFilters } from "@dtf/registry/components/data-table/data-table-filter-command-ai/use-ai-filters";
 import {
+  commandTextClassName,
+  DataTableFilterCommandHighlight,
+  DataTableFilterCommandInput,
+} from "@dtf/registry/components/data-table/data-table-filter-command/filter-input";
+import {
   columnFiltersParserFromSchema,
+  getCommandInputSegments,
   getFieldOptions,
   getFilterValue,
   getWordByCaretPosition,
   replaceInputByFieldType,
+  splitCommandWordOperator,
 } from "@dtf/registry/components/data-table/data-table-filter-command/utils";
 import { useDataTable } from "@dtf/registry/components/data-table/data-table-provider";
 import type { DataTableFilterField } from "@dtf/registry/components/data-table/types";
@@ -31,7 +38,6 @@ import type { SchemaDefinition } from "@dtf/registry/lib/store/schema/types";
 import { boxRadiusClassName } from "@dtf/registry/lib/style";
 import type { TableSchemaDefinition } from "@dtf/registry/lib/table-schema";
 import { cn } from "@dtf/registry/lib/utils";
-import { Command as CommandPrimitive } from "cmdk";
 import { formatDistanceToNow } from "date-fns";
 import { LoaderCircle, Search, Sparkles, X } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -89,6 +95,21 @@ export function DataTableFilterAICommand({
   const [inputValue, setInputValue] = useState<string>(
     columnParser.serialize(columnFilters),
   );
+  // `level:!err` suggests for `level:err` and keeps the `!` on the pick
+  const commandWord = useMemo(
+    () => splitCommandWordOperator({ word: currentWord, schema }),
+    [currentWord, schema],
+  );
+  const segments = useMemo(
+    () =>
+      getCommandInputSegments({
+        input: inputValue,
+        schema,
+        filterFields,
+        currentWord,
+      }),
+    [inputValue, schema, filterFields, currentWord],
+  );
   const [lastSearches, setLastSearches] = useLocalStorage<
     {
       search: string;
@@ -129,10 +150,24 @@ export function DataTableFilterAICommand({
   // Track the last AI query for display while loading
   const [aiQuery, setAIQuery] = useState<string | null>(null);
 
+  // The operators the filter schema reads: what the AI may answer with, when
+  // the endpoint was created with them too.
+  const aiOperators = useMemo(
+    () => [
+      ...new Set(
+        Object.values(schema).flatMap(
+          (fieldBuilder) => fieldBuilder._config.operators ?? [],
+        ),
+      ),
+    ],
+    [schema],
+  );
+
   // AI filters hook
   const { infer, isLoading: isAILoading } = useAIFilters({
     api,
     tableSchema,
+    operators: aiOperators,
     onField(key, value) {
       table.getColumn(key)?.setFilterValue(value);
     },
@@ -258,13 +293,17 @@ export function DataTableFilterAICommand({
           `boxClassName`, so toggling the command can never change the box's
           height, radius or padding, and the dropdown borrows its radius from
           the same place. Keep the height on the boxes, not on their children —
-          a taller child (kbd, spinner, browser extension node) must not grow
-          one state only. */}
-      <button
-        type="button"
+          a taller child (kbd, spinner, browser extension node) must not
+          grow one state only. */}
+      {/* The closed trigger shows the same highlighted text as the open input,
+          at the same place, so opening the command moves nothing. A click
+          anywhere in the box opens it; the button is that action for the
+          keyboard. */}
+      <div
+        data-slot="command-trigger"
         className={cn(
           boxClassName,
-          "text-muted-foreground",
+          "text-muted-foreground has-[:focus-visible]:border-ring has-[:focus-visible]:ring-ring/50 cursor-text has-[:focus-visible]:ring-[3px]",
           open ? "hidden" : "visible",
         )}
         onClick={() => setOpen(true)}
@@ -274,20 +313,26 @@ export function DataTableFilterAICommand({
         ) : (
           <Search className="size-4 shrink-0 opacity-50" />
         )}
-        <span className="w-full max-w-sm truncate text-left md:max-w-xl lg:max-w-4xl xl:max-w-5xl">
+        <button
+          type="button"
+          className={cn(
+            commandTextClassName,
+            "text-foreground -ml-[3px] h-full min-w-8 flex-1 cursor-text overflow-hidden pl-[3px] text-left whitespace-pre outline-hidden",
+          )}
+        >
           {aiQuery ? (
             <TextShimmer duration={2}>{aiQuery}</TextShimmer>
           ) : inputValue.trim() ? (
-            <span className="text-foreground">{inputValue}</span>
+            <DataTableFilterCommandHighlight segments={segments} />
           ) : (
-            <span>Search data table...</span>
+            <span className="text-muted-foreground">Search data table...</span>
           )}
-        </span>
-        <Kbd className="text-muted-foreground ml-auto">
+        </button>
+        <Kbd className="text-muted-foreground">
           <span className="mr-1">⌘</span>
           <span>K</span>
         </Kbd>
-      </button>
+      </div>
       <Command
         className={cn(
           // The root only lays the box and the dropdown out: every visible
@@ -300,7 +345,12 @@ export function DataTableFilterAICommand({
           open ? "visible" : "hidden",
         )}
         filter={(value, search, keywords) =>
-          getFilterValue({ value, search, keywords, currentWord })
+          getFilterValue({
+            value,
+            search,
+            keywords,
+            currentWord: commandWord.word,
+          })
         }
       >
         <div
@@ -310,8 +360,9 @@ export function DataTableFilterAICommand({
           )}
         >
           <Search className="size-4 shrink-0 opacity-50" />
-          <CommandPrimitive.Input
+          <DataTableFilterCommandInput
             ref={inputRef}
+            segments={segments}
             value={inputValue}
             onValueChange={setInputValue}
             onKeyDown={handleKeyDown}
@@ -323,7 +374,6 @@ export function DataTableFilterAICommand({
               setCurrentWord(word);
             }}
             placeholder="Search data table..."
-            className="text-foreground placeholder:text-muted-foreground flex h-full w-full bg-transparent text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
           />
         </div>
         <div className="relative">
@@ -402,6 +452,7 @@ export function DataTableFilterAICommand({
                                   optionValue,
                                   value,
                                   field,
+                                  operatorPrefix: commandWord.prefix,
                                 }),
                               );
                               setCurrentWord("");

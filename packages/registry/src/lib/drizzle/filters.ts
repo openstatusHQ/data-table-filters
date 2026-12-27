@@ -7,9 +7,11 @@ import {
   and,
   between,
   eq,
+  gt,
   gte,
   ilike,
   inArray,
+  lt,
   lte,
   sql,
   type Column,
@@ -20,8 +22,8 @@ import type { ColumnMapping } from "./types";
 /**
  * Compile one canonical op to SQL.
  *
- * Exhaustive over the six `FilterOp` members with no default branch. The op
- * union is closed precisely so that adding a seventh fails to compile here
+ * Exhaustive over the `FilterOp` members with no default branch. The op
+ * union is closed precisely so that adding another fails to compile here
  * instead of silently matching nothing.
  *
  * Nothing in this function inspects the shape of a filter *value* — it only
@@ -71,6 +73,24 @@ function toSQL(op: FilterOp, column: Column): SQL {
 
     case "dateRange":
       return and(gte(column, op.from), lte(column, op.to))!;
+
+    case "not":
+      // `IS NOT TRUE` rather than `NOT (...)`: the inner condition is NULL for
+      // a NULL cell, and `NOT NULL` is NULL, which would drop the row. The
+      // complement of "matches" has to keep it, as the in-memory engine does.
+      return sql`(${toSQL(op.of, column)}) is not true`;
+
+    case "compare":
+      switch (op.cmp) {
+        case "gt":
+          return gt(column, op.value);
+        case "gte":
+          return gte(column, op.value);
+        case "lt":
+          return lt(column, op.value);
+        case "lte":
+          return lte(column, op.value);
+      }
   }
 }
 

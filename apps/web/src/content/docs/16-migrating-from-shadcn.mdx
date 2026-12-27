@@ -162,6 +162,12 @@ export const filterSchema = generateFilterSchema(paymentSchema.definition, {
 });
 ```
 
+> **Import `columns` from client components only.** `generateColumns` lives in
+> a `"use client"` module, so a server component that imports this file and
+> evaluates the call fails at `next build` with "Attempted to call
+> generateColumns() from the server". Import it from your `"use client"` table
+> component, as the next steps do.
+
 One schema definition drives:
 
 - Typed column definitions (`columns`)

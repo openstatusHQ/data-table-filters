@@ -114,6 +114,15 @@ export function mergeWithDefaults<T extends SchemaDefinition>(
   return { ...defaults, ...partial };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(value instanceof Date)
+  );
+}
+
 /**
  * Check if two states are equal (shallow comparison for primitives, deep for arrays)
  */
@@ -140,6 +149,9 @@ export function isStateEqual<T extends Record<string, unknown>>(
         const itemB = valB[i];
         if (itemA instanceof Date && itemB instanceof Date) {
           if (itemA.getTime() !== itemB.getTime()) return false;
+        } else if (isPlainObject(itemA) && isPlainObject(itemB)) {
+          // A list of objects: the `field.multiSort()` value.
+          if (!isStateEqual(itemA, itemB)) return false;
         } else if (itemA !== itemB) {
           return false;
         }

@@ -209,7 +209,7 @@ function ClientInner({
       filterRows={filterDBRowCount}
       totalRowsFetched={totalFetched}
       defaultColumnFilters={defaultColumnFilters}
-      defaultColumnSorting={sort ? [sort] : undefined}
+      defaultColumnSorting={sort?.length ? sort : undefined}
       defaultRowSelection={search.uuid ? { [search.uuid]: true } : undefined}
       defaultColumnVisibility={defaultColumnVisibility}
       filterFields={dynamicFilterFields}

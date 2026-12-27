@@ -1,10 +1,13 @@
 import type { TableSchemaDefinition } from "@dtf/registry/lib/table-schema";
 import { streamObject } from "ai";
 import type { LanguageModel } from "ai";
-import { generateAIOutputSchema } from "./output-schema";
+import {
+  generateAIOutputSchema,
+  type AIOperatorOptions,
+} from "./output-schema";
 import { generateAIPrompt } from "./prompt";
 
-export type AIFilterHandlerOptions = {
+export type AIFilterHandlerOptions = AIOperatorOptions & {
   model: LanguageModel;
   schema: TableSchemaDefinition;
 };
@@ -39,10 +42,11 @@ export type AIFilterHandlerOptions = {
 export function createAIFilterHandler({
   model,
   schema,
+  operators,
 }: AIFilterHandlerOptions) {
   // Static prompt (cacheable) — generated once, same for every request
-  const staticPrompt = generateAIPrompt(schema);
-  const outputSchema = generateAIOutputSchema(schema);
+  const staticPrompt = generateAIPrompt(schema, { operators });
+  const outputSchema = generateAIOutputSchema(schema, { operators });
 
   return async function POST(req: Request) {
     const body = await req.json();

@@ -3,17 +3,22 @@ import {
   RANGE_DELIMITER,
   SLIDER_DELIMITER,
 } from "@dtf/registry/lib/delimiters";
+import { cn } from "@dtf/registry/lib/utils";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { DataTableFilterField } from "./types";
 import {
   canLoadMore,
+  columnPinningClassName,
+  columnPinningStyle,
+  columnPinningVars,
   columnSizeStyle,
   DEFAULT_VIRTUAL_ROW_HEIGHT,
   deserialize,
   getVirtualRowEstimate,
   getVirtualSpacerHeights,
   measureVirtualRow,
+  parseColumnPinning,
   serializeColumnFilters,
 } from "./utils";
 
@@ -371,6 +376,169 @@ describe("columnSizeStyle", () => {
       width: w,
       maxWidth: w,
     });
+  });
+});
+
+// ── column pinning ───────────────────────────────────────────────────────────
+
+/** A column as the pinning helpers see it, with TanStack's offsets stubbed. */
+function pinnable(
+  id: string,
+  pinned: false | "start" | "end",
+  { size = 150, start = 0, after = 0 } = {},
+) {
+  return {
+    id,
+    getIsPinned: () => pinned,
+    getSize: () => size,
+    getStart: () => start,
+    getAfter: () => after,
+  };
+}
+
+describe("parseColumnPinning", () => {
+  const fallback = { start: ["level"], end: [] };
+
+  it("returns a valid value as is, same object", () => {
+    const value = { start: ["a"], end: ["b", "c"] };
+    expect(parseColumnPinning(value, fallback)).toBe(value);
+    const empty = { start: [], end: [] };
+    expect(parseColumnPinning(empty, fallback)).toBe(empty);
+  });
+
+  // Regression: a stored `{}` reached TanStack Table, which reads both arrays
+  // unchecked and threw in `getHeaderGroups`.
+  it("falls back for anything that is not { start: string[], end: string[] }", () => {
+    for (const value of [
+      {},
+      { start: ["a"] },
+      { end: ["a"] },
+      { start: "a", end: [] },
+      { start: [1], end: [] },
+      { start: [], end: [null] },
+      { left: ["a"], right: [] },
+      [],
+      null,
+      undefined,
+      "start",
+      42,
+      true,
+    ]) {
+      expect(parseColumnPinning(value, fallback)).toBe(fallback);
+    }
+  });
+});
+
+describe("columnPinningVars", () => {
+  it("is empty when nothing is pinned", () => {
+    expect(
+      columnPinningVars([pinnable("a", false), pinnable("b", false)]),
+    ).toEqual({});
+  });
+
+  it("offsets a start-pinned column by what precedes it, an end-pinned one by what follows", () => {
+    expect(
+      columnPinningVars([
+        pinnable("a", "start", { size: 40, start: 0, after: 999 }),
+        pinnable("b", "start", { size: 120, start: 40, after: 999 }),
+        pinnable("c", false),
+        pinnable("d", "end", { size: 80, start: 999, after: 60 }),
+        pinnable("e", "end", { size: 60, start: 999, after: 0 }),
+      ]),
+    ).toEqual({
+      "--col-a-pin-offset": "0px",
+      "--col-b-pin-offset": "40px",
+      "--col-d-pin-offset": "60px",
+      "--col-e-pin-offset": "0px",
+    });
+  });
+
+  it("writes a valid variable name for a nested column id", () => {
+    expect(
+      columnPinningVars([pinnable("timing.dns", "start", { size: 70 })]),
+    ).toEqual({
+      "--col-timing-dns-pin-offset": "0px",
+    });
+  });
+});
+
+describe("columnPinningStyle", () => {
+  it("leaves an unpinned column alone", () => {
+    expect(columnPinningStyle(pinnable("a", false))).toBeUndefined();
+    expect(columnPinningClassName(pinnable("a", false))).toBeUndefined();
+  });
+
+  // Regression: a pinned column was locked to `getSize()`. Pinning the one
+  // flexible column took it out of the layout, and the table stopped short of
+  // its container.
+  it("hands a pinned column its offset and leaves its width alone", () => {
+    expect(columnPinningStyle(pinnable("timing.dns", "start"))).toEqual({
+      "--pin-offset": "var(--col-timing-dns-pin-offset)",
+    });
+  });
+
+  // Regression: `position: sticky` and `left` were inline, so nothing could
+  // switch pinning off on a phone, where pinned columns cover the scroll area.
+  it("sets nothing inline that positions the cell", () => {
+    for (const side of ["start", "end"] as const) {
+      const style = columnPinningStyle(pinnable("a", side));
+      expect(style).not.toHaveProperty("position");
+      expect(style).not.toHaveProperty("left");
+      expect(style).not.toHaveProperty("right");
+    }
+  });
+});
+
+describe("columnPinningClassName", () => {
+  const start = columnPinningClassName(pinnable("a", "start"))!;
+  const end = columnPinningClassName(pinnable("a", "end"))!;
+
+  it("sticks each side to its own edge at the offset", () => {
+    expect(start).toContain("sm:left-(--pin-offset)");
+    expect(start).not.toContain("right-(--pin-offset)");
+    expect(end).toContain("sm:right-(--pin-offset)");
+    expect(end).not.toContain("left-(--pin-offset)");
+  });
+
+  it("pins from `sm` up only", () => {
+    for (const className of [start, end]) {
+      for (const token of className.split(" ")) {
+        expect(token.startsWith("sm:"), token).toBe(true);
+      }
+    }
+  });
+
+  it("paints an opaque layer under the row's inherited tint", () => {
+    // The opaque layer is a background-image so the inherited (translucent)
+    // background-color can be handed on to `::before`, which re-applies it.
+    expect(start).toContain("sm:[background-color:inherit]");
+    expect(start).toMatch(/\bsm:from-background\b/);
+    expect(start).toMatch(/\bsm:to-background\b/);
+    expect(start).toMatch(/\bsm:before:bg-inherit\b/);
+    expect(start).toMatch(/\bsm:before:-z-1\b/);
+    // Below the sticky header (`z-20`).
+    expect(start).toMatch(/\bsm:z-10\b/);
+  });
+
+  // Regression: `bg-inherit` sat next to `bg-linear-to-r`, and tailwind-merge
+  // drops the first of the two. Every pinned cell then lost its row's tint: a
+  // pinned header was darker than the header row, a pinned cell of a hovered
+  // or selected row stayed on the page background.
+  it("keeps the inherited tint through `cn`", () => {
+    for (const className of [start, end]) {
+      expect(cn("truncate border-b", className, "sm:z-20").split(" ")).toEqual(
+        expect.arrayContaining([
+          "sm:[background-color:inherit]",
+          "sm:bg-linear-to-r",
+          "sm:before:bg-inherit",
+        ]),
+      );
+    }
+  });
+
+  it("draws the edge of the end-pinned group only on that side", () => {
+    expect(end).toMatch(/shadow-\[/);
+    expect(start).not.toMatch(/shadow-\[/);
   });
 });
 

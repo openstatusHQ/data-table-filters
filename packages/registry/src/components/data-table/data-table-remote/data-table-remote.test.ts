@@ -5,6 +5,7 @@ import {
 } from "@dtf/registry/lib/data-table";
 import {
   createTableManifest,
+  parseTableManifest,
   TableManifestAuthError,
   TableManifestError,
   type TableManifest,
@@ -18,10 +19,12 @@ import {
   createTableSchema,
   generateFilterSchema,
 } from "../../../lib/table-schema";
+import { storeSortValue } from "../data-table-store-sync";
 import {
   createRemoteSearchParamsSerializer,
   defaultDataEndpoint,
   describeAuthFailure,
+  remoteSortField,
   schemaIdentity,
   toColumnFilters,
   withManifestDefaults,
@@ -364,6 +367,67 @@ describe("describeAuthFailure on a 403", () => {
   });
 });
 
+describe("remoteSortField", () => {
+  const schema = createTableSchema({
+    host: col.string().label("Host"),
+    latency: col.number().label("Latency").sortable(),
+    date: col.timestamp().label("Date").sortable(),
+  });
+  // What the table has sorted by: two columns.
+  const sorting = [
+    { id: "latency", desc: true },
+    { id: "date", desc: false },
+  ];
+  /** The query string the table sends for `sorting` against `manifest`. */
+  function requestFor(manifest: TableManifest): string {
+    const filterSchema = generateFilterSchema(
+      createTableSchema.fromJSON(manifest.schema).definition,
+      { sort: remoteSortField(manifest.capabilities) },
+    );
+    const multi = filterSchema.definition.sort._config.type === "multiSort";
+    return decodeURIComponent(
+      createRemoteSearchParamsSerializer(filterSchema.definition)({
+        sort: storeSortValue(sorting, multi),
+      }),
+    );
+  }
+
+  it("is the single sort field unless the endpoint declares multiSort", () => {
+    expect(remoteSortField({})._config.type).toBe("sort");
+    expect(remoteSortField({ multiSort: false })._config.type).toBe("sort");
+    expect(remoteSortField({ multiSort: true })._config.type).toBe("multiSort");
+  });
+
+  // Regression guard: an endpoint that reads one sort would take
+  // `latency.desc,date.asc` for one unknown column and not sort at all.
+  it("sends an undeclared endpoint the first sort only, as it always was", () => {
+    const manifest = createTableManifest({ schema, primaryKey: "host" });
+    expect(requestFor(manifest)).toBe("?sort=latency.desc");
+    // Also a 0.0.x endpoint that sets the flag: it meant nothing there.
+    expect(
+      requestFor(
+        parseTableManifest({
+          ...manifest,
+          version: "0.0.1",
+          capabilities: { multiSort: true },
+        }),
+      ),
+    ).toBe("?sort=latency.desc");
+  });
+
+  it("sends a declaring endpoint every sort, in order", () => {
+    expect(
+      requestFor(
+        createTableManifest({
+          schema,
+          primaryKey: "host",
+          capabilities: { multiSort: true },
+        }),
+      ),
+    ).toBe("?sort=latency.desc,date.asc");
+  });
+});
+
 describe("withManifestDefaults", () => {
   const defaults = { sort: { id: "date", desc: true }, size: 25 };
 
@@ -388,6 +452,15 @@ describe("withManifestDefaults", () => {
     expect(
       withManifestDefaults({ sort: null }, defaults, { fillSize: false }),
     ).toEqual({ sort: { id: "date", desc: true } });
+  });
+
+  it("fills an empty multi-sort list with the default, as a list", () => {
+    expect(withManifestDefaults({ sort: [] }, defaults)).toEqual({
+      sort: [{ id: "date", desc: true }],
+      size: 25,
+    });
+    const search = { sort: [{ id: "host", desc: false }], size: 10 };
+    expect(withManifestDefaults(search, defaults)).toBe(search);
   });
 
   it("sends the defaults on the first request", async () => {

@@ -19,17 +19,23 @@ import { formatCompactNumber } from "@dtf/registry/lib/format";
 import type { SchemaDefinition } from "@dtf/registry/lib/store/schema/types";
 import { boxRadiusClassName } from "@dtf/registry/lib/style";
 import { cn } from "@dtf/registry/lib/utils";
-import { Command as CommandPrimitive } from "cmdk";
 import { formatDistanceToNow } from "date-fns";
 import { LoaderCircle, Search, X } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { DataTableFilterField } from "../types";
 import {
+  commandTextClassName,
+  DataTableFilterCommandHighlight,
+  DataTableFilterCommandInput,
+} from "./filter-input";
+import {
   columnFiltersParserFromSchema,
+  getCommandInputSegments,
   getFieldOptions,
   getFilterValue,
   getWordByCaretPosition,
   replaceInputByFieldType,
+  splitCommandWordOperator,
 } from "./utils";
 
 interface DataTableFilterCommandProps {
@@ -78,6 +84,21 @@ export function DataTableFilterCommand({
   );
   const [inputValue, setInputValue] = useState<string>(
     columnParser.serialize(columnFilters),
+  );
+  // `level:!err` suggests for `level:err` and keeps the `!` on the pick
+  const commandWord = useMemo(
+    () => splitCommandWordOperator({ word: currentWord, schema }),
+    [currentWord, schema],
+  );
+  const segments = useMemo(
+    () =>
+      getCommandInputSegments({
+        input: inputValue,
+        schema,
+        filterFields,
+        currentWord,
+      }),
+    [inputValue, schema, filterFields, currentWord],
   );
   const [lastSearches, setLastSearches] = useLocalStorage<
     {
@@ -156,13 +177,17 @@ export function DataTableFilterCommand({
           `boxClassName`, so toggling the command can never change the box's
           height, radius or padding, and the dropdown borrows its radius from
           the same place. Keep the height on the boxes, not on their children —
-          a taller child (kbd, spinner, browser extension node) must not grow
-          one state only. */}
-      <button
-        type="button"
+          a taller child (kbd, spinner, browser extension node) must not
+          grow one state only. */}
+      {/* The closed trigger shows the same highlighted text as the open input,
+          at the same place, so opening the command moves nothing. A click
+          anywhere in the box opens it; the button is that action for the
+          keyboard. */}
+      <div
+        data-slot="command-trigger"
         className={cn(
           boxClassName,
-          "text-muted-foreground",
+          "text-muted-foreground has-[:focus-visible]:border-ring has-[:focus-visible]:ring-ring/50 cursor-text has-[:focus-visible]:ring-[3px]",
           open ? "hidden" : "visible",
         )}
         onClick={() => setOpen(true)}
@@ -172,18 +197,24 @@ export function DataTableFilterCommand({
         ) : (
           <Search className="size-4 shrink-0 opacity-50" />
         )}
-        <span className="w-full max-w-sm truncate text-left md:max-w-xl lg:max-w-4xl xl:max-w-5xl">
-          {inputValue.trim() ? (
-            <span className="text-foreground">{inputValue}</span>
-          ) : (
-            <span>Search data table...</span>
+        <button
+          type="button"
+          className={cn(
+            commandTextClassName,
+            "text-foreground -ml-[3px] h-full min-w-8 flex-1 cursor-text overflow-hidden pl-[3px] text-left whitespace-pre outline-hidden",
           )}
-        </span>
-        <Kbd className="text-muted-foreground ml-auto">
+        >
+          {inputValue.trim() ? (
+            <DataTableFilterCommandHighlight segments={segments} />
+          ) : (
+            <span className="text-muted-foreground">Search data table...</span>
+          )}
+        </button>
+        <Kbd className="text-muted-foreground">
           <span className="mr-1">⌘</span>
           <span>K</span>
         </Kbd>
-      </button>
+      </div>
       <Command
         className={cn(
           // The root only lays the box and the dropdown out: every visible
@@ -196,7 +227,12 @@ export function DataTableFilterCommand({
           open ? "visible" : "hidden",
         )}
         filter={(value, search, keywords) =>
-          getFilterValue({ value, search, keywords, currentWord })
+          getFilterValue({
+            value,
+            search,
+            keywords,
+            currentWord: commandWord.word,
+          })
         }
         // loop
       >
@@ -207,8 +243,9 @@ export function DataTableFilterCommand({
           )}
         >
           <Search className="size-4 shrink-0 opacity-50" />
-          <CommandPrimitive.Input
+          <DataTableFilterCommandInput
             ref={inputRef}
+            segments={segments}
             value={inputValue}
             onValueChange={setInputValue}
             onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -240,7 +277,6 @@ export function DataTableFilterCommand({
               setCurrentWord(word);
             }}
             placeholder="Search data table..."
-            className="text-foreground placeholder:text-muted-foreground flex h-full w-full bg-transparent text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
           />
         </div>
         <div className="relative">
@@ -320,6 +356,7 @@ export function DataTableFilterCommand({
                               optionValue,
                               value,
                               field,
+                              operatorPrefix: commandWord.prefix,
                             }),
                           );
                           setCurrentWord("");

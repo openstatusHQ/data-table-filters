@@ -1,4 +1,5 @@
 import { REQUEST_PARAMS } from "@dtf/registry/lib/data-table/contract";
+import { isOperatorValue } from "@dtf/registry/lib/delimiters";
 import {
   parseState,
   serializeState,
@@ -175,6 +176,12 @@ export function filtersToToolInput(
 
 function toToolValue(config: FieldConfig<unknown>, value: unknown): unknown {
   if (value instanceof Date) return value.getTime();
+  if (isOperatorValue(value)) {
+    return {
+      operator: value.operator,
+      value: toToolValue(config, value.value),
+    };
+  }
   if (Array.isArray(value)) {
     return value.map((item) =>
       config.itemConfig ? toToolValue(config.itemConfig, item) : item,

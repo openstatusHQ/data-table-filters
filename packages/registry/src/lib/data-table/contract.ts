@@ -1,5 +1,8 @@
 import {
   ARRAY_DELIMITER,
+  escapeOperatorText,
+  LITERAL_PREFIX,
+  OPERATOR_PREFIXES,
   RANGE_DELIMITER,
   SLIDER_DELIMITER,
   SORT_DELIMITER,
@@ -37,7 +40,11 @@ export const REQUEST_PARAMS = {
    * one such group may exceed it. Nothing else may.
    */
   size: "size",
-  /** `"<columnKey>.<asc|desc>"` — see {@link SORT_DELIMITER}. */
+  /**
+   * `"<columnKey>.<asc|desc>"` — see {@link SORT_DELIMITER}. A list of them
+   * when the manifest declares `capabilities.multiSort` — see
+   * {@link SORT_LIST_ENCODING}.
+   */
   sort: "sort",
   /** Row-scoped view state. Never narrows the result set. */
   uuid: "uuid",
@@ -62,6 +69,52 @@ export const FILTER_ENCODING = {
   space: SPACE_DELIMITER,
   /** `?sort=date.desc` */
   sort: SORT_DELIMITER,
+} as const;
+
+/**
+ * Filter operators (spec 0.1.0): a prefix on the encoded value, sent only when
+ * the manifest lists the operator in `capabilities.filterOperators`.
+ *
+ * `?level=!error,warn`, `?host==api.example.com`, `?latency=>=500`. A column
+ * takes one operator at most, and which ones depends on its filter type
+ * (`filterOperatorsFor` in `lib/filters`). A value without a prefix means what
+ * it always did.
+ *
+ * A comparison (`>`, `>=`, `<`, `<=`) takes exactly one number. Anything else
+ * is not a filter: `?latency=>=100-500` narrows nothing, it is not read as
+ * `>=100` with the rest ignored.
+ */
+export const FILTER_OPERATOR_ENCODING = {
+  /** Operator name → prefix. */
+  prefixes: OPERATOR_PREFIXES,
+  /**
+   * Marks the rest of a value as literal on a column that takes operators:
+   * `?host=~!foo` searches for the text `!foo`. Written before any value
+   * that starts with `!`, `=`, `<`, `>` or `~`, also after a prefix:
+   * {@link escapeOperatorText} does it.
+   */
+  literal: LITERAL_PREFIX,
+} as const;
+
+// Re-exported so a caller that speaks the wire contract writes the escape the
+// way the client does, rather than repeating the rule.
+export { escapeOperatorText };
+
+/**
+ * Multi-column sort (spec 0.1.0): `?sort=latency.desc,date.asc`, entries in
+ * the single-sort encoding joined by the delimiter, the primary sort first.
+ * Sent only when the manifest declares `capabilities.multiSort`; without it
+ * the client sends its first sorted column alone and the value is never
+ * split.
+ *
+ * A list of one is the single form, so a single sort is the same request
+ * with or without the capability. An endpoint that orders by its cursor
+ * first applies the list after it, and its own tiebreak last. A sortable
+ * column key may not contain the delimiter on an endpoint that declares it.
+ */
+export const SORT_LIST_ENCODING = {
+  /** Between two entries. */
+  delimiter: ARRAY_DELIMITER,
 } as const;
 
 /**

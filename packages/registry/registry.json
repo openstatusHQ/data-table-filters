@@ -357,6 +357,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/data-table/data-table-filter-command/filter-input.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/data-table/data-table-filter-command/utils.ts",
           "type": "registry:component"
         }
@@ -659,7 +663,7 @@
         "@tanstack/react-table@^9.2.3",
         "@tanstack/react-query@^5.101.4"
       ],
-      "docs": "Define the table once with createTableSchema({ level: col.enum(LEVELS).label(\"Level\").filterable(\"checkbox\"), ... }) from @/lib/table-schema, then derive everything from tableSchema.definition: generateColumns, generateFilterFields, generateSheetFields and generateFilterSchema. In a filter schema use field.string(), not field.string().default(\"\"), which produces phantom filters. See https://data-table.openstatus.dev/docs/table-schema"
+      "docs": "Define the table once with createTableSchema({ level: col.enum(LEVELS).label(\"Level\").filterable(\"checkbox\"), ... }) from @/lib/table-schema, then derive everything from tableSchema.definition: generateColumns, generateFilterFields, generateSheetFields and generateFilterSchema. Call generateColumns in a \"use client\" file: from a server component next build fails with \"Attempted to call generateColumns() from the server\". In a filter schema use field.string(), not field.string().default(\"\"), which produces phantom filters. See https://data-table.openstatus.dev/docs/table-schema"
     },
     {
       "name": "data-table-drizzle",
@@ -891,6 +895,10 @@
         },
         {
           "path": "src/lib/mcp/view.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/lib/mcp/shape.ts",
           "type": "registry:lib"
         },
         {

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { col } from "./col";
 import { createTableSchema } from "./index";
-import { createTableManifest, TableManifestError } from "./manifest";
+import {
+  createTableManifest,
+  TABLE_MANIFEST_VERSION,
+  TableManifestError,
+} from "./manifest";
 import { manifestToModule, pullManifestModule } from "./snapshot";
 
 const tableSchema = createTableSchema({
@@ -35,7 +39,12 @@ describe("manifestToModule", () => {
       source.lastIndexOf("}") + 1,
     );
 
-    expect(JSON.parse(json)).toEqual(manifest);
+    // The module holds the manifest as this build reads it, so its version is
+    // the current one whichever version the endpoint sent.
+    expect(JSON.parse(json)).toEqual({
+      ...manifest,
+      version: TABLE_MANIFEST_VERSION,
+    });
   });
 
   it("records the source and timestamp when given them", () => {

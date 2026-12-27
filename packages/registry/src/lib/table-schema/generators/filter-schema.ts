@@ -2,7 +2,10 @@ import {
   ARRAY_DELIMITER,
   RANGE_DELIMITER,
   SLIDER_DELIMITER,
+  type FilterOperator,
+  type OperatorValue,
 } from "@dtf/registry/lib/delimiters";
+import { filterOperatorsFor } from "@dtf/registry/lib/filters/normalize";
 import { createSchema, field } from "@dtf/registry/lib/store/schema";
 import type {
   FieldBuilder,
@@ -56,8 +59,37 @@ type GeneratedFilterDef<T extends TableSchemaDefinition> = {
   [K in FilterableKeys<T>]: InferFilterFieldType<T[K]>;
 };
 
+/**
+ * The same field, also accepting `{ operator, value }`. A timerange takes no
+ * operator, so its field is left alone.
+ */
+type WithOperators<B> = [GetColFilter<B>] extends ["timerange"]
+  ? InferFilterFieldType<B>
+  : InferFilterFieldType<B> extends FieldBuilder<infer U>
+    ? FieldBuilder<U | OperatorValue<NonNullable<U>>>
+    : never;
+
+/** {@link GeneratedFilterDef} for a schema generated with operators. */
+type GeneratedOperatorFilterDef<T extends TableSchemaDefinition> = {
+  [K in FilterableKeys<T>]: WithOperators<T[K]>;
+};
+
+export type GenerateFilterSchemaOptions = {
+  /**
+   * The filter operators the fields read and write (`level=!error`,
+   * `latency=>=500`), each applied to the filter types that take it. Omitted
+   * means none, which is what every table did before spec 0.1.0.
+   *
+   * Only list what the endpoint answering the query understands: an operator
+   * it does not know is a value it will read literally, or not at all. A table
+   * built from a manifest passes `manifest.capabilities.filterOperators`.
+   */
+  operators?: readonly FilterOperator[];
+};
+
 function buildFilterDefinition(
   schema: TableSchemaDefinition,
+  operators: readonly FilterOperator[] = [],
 ): SchemaDefinition {
   const definition: SchemaDefinition = {};
 
@@ -114,6 +146,14 @@ function buildFilterDefinition(
         break;
       }
     }
+
+    const builder = definition[key];
+    if (builder && operators.length > 0) {
+      const allowed = filterOperatorsFor({ type: filter.type, kind }).filter(
+        (operator) => operators.includes(operator),
+      );
+      definition[key] = field.withOperators(builder, allowed);
+    }
   }
 
   return definition;
@@ -134,6 +174,10 @@ function buildFilterDefinition(
  *
  * Non-filterable fields are excluded. Pass `extraFields` for pagination,
  * sorting, and other non-filter state.
+ *
+ * Pass `{ operators }` as the third argument to let the fields carry filter
+ * operators (see {@link GenerateFilterSchemaOptions}). Without it every field
+ * parses and serializes exactly as before.
  *
  * @example
  * ```ts
@@ -159,8 +203,16 @@ export function generateFilterSchema<
 export function generateFilterSchema<
   T extends TableSchemaDefinition,
   E extends SchemaDefinition,
->(schema: T, extraFields?: E) {
-  const generated = buildFilterDefinition(schema);
+>(
+  schema: T,
+  extraFields: E,
+  options: GenerateFilterSchemaOptions,
+): Schema<GeneratedOperatorFilterDef<T> & E>;
+export function generateFilterSchema<
+  T extends TableSchemaDefinition,
+  E extends SchemaDefinition,
+>(schema: T, extraFields?: E, options?: GenerateFilterSchemaOptions) {
+  const generated = buildFilterDefinition(schema, options?.operators);
   const merged = extraFields ? { ...generated, ...extraFields } : generated;
   return createSchema(merged);
 }

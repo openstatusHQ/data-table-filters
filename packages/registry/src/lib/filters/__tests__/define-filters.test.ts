@@ -1,5 +1,9 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { col, createTableSchema } from "../../table-schema";
+import {
+  col,
+  createTableSchema,
+  generateFilterSchema,
+} from "../../table-schema";
 import type {
   SchemaJSON,
   TableSchemaDefinition,
@@ -648,6 +652,156 @@ describe("coerce", () => {
   it("the JSON-sourced Filters coerces identically", () => {
     const raw = { status: ["200", "418"], level: ["error", "nope"], nope: 1 };
     expect(fromJSON.coerce(raw)).toEqual(fromDefinition.coerce(raw));
+  });
+});
+
+describe("operators", () => {
+  const not = (value: unknown) => ({ operator: "not", value });
+
+  it("plan emits `not` and `compare`", () => {
+    expect(
+      fromDefinition.plan({
+        status: not([200, 500]),
+        latency: { operator: "gte", value: 300 },
+      }),
+    ).toEqual([
+      {
+        op: "not",
+        key: "status",
+        of: { op: "oneOf", key: "status", values: [200, 500] },
+      },
+      { op: "compare", key: "latency", cmp: "gte", value: 300 },
+    ]);
+  });
+
+  it("apply and matches honour them", () => {
+    // STATUSES = 200, 201, 301, 500, 404, 200, 429, 200
+    expect(
+      fromDefinition
+        .apply(rows, { status: not([200, 500]) })
+        .map((row) => row.status),
+    ).toEqual([201, 301, 404, 429]);
+    // latency = 100 * (index + 1)
+    expect(
+      fromDefinition
+        .apply(rows, { latency: { operator: "gt", value: 600 } })
+        .map((row) => row.latency),
+    ).toEqual([700, 800]);
+    expect(fromDefinition.matches({ host: not("cloudflare") }, rows[0])).toBe(
+      false,
+    );
+    expect(fromDefinition.matches({ host: not("cloudflare") }, rows[1])).toBe(
+      true,
+    );
+    expect(
+      fromDefinition.matches(
+        { host: { operator: "is", value: "edge.vercel.app" } },
+        rows[1],
+      ),
+    ).toBe(true);
+  });
+
+  it("filterFn honours them", () => {
+    const filterFn = fromDefinition.filterFn("level")!;
+    const row = (level: string) => ({ getValue: () => level });
+    expect(filterFn(row("error"), "level", not(["error"]))).toBe(false);
+    expect(filterFn(row("info"), "level", not(["error"]))).toBe(true);
+    // inactive: matches everything, like an empty plain filter
+    expect(filterFn(row("error"), "level", not([]))).toBe(true);
+  });
+
+  it("the JSON-sourced Filters plans identically", () => {
+    const values = {
+      level: not(["error"]),
+      latency: { operator: "lt", value: 5 },
+    };
+    expect(fromJSON.plan(values)).toEqual(fromDefinition.plan(values));
+  });
+
+  it("coerce keeps the operator and coerces the value under it", () => {
+    expect(
+      fromDefinition.coerce({
+        status: not(["200", "418"]),
+        level: not(["error", "nope"]),
+        host: { operator: "isNot", value: "api" },
+        latency: { operator: "gte", value: "99999" },
+      }),
+    ).toEqual({
+      // 418 is not a declared option
+      status: not([200]),
+      level: not(["error"]),
+      host: { operator: "isNot", value: "api" },
+      // a slider holds its comparison as a list of one, and it is not
+      // clamped to the declared max
+      latency: { operator: "gte", value: [99999] },
+    });
+  });
+
+  it("coerce does not clamp a comparison: clamping changes what it matches", () => {
+    const rows = [0, 2500, 5000, 7000].map((latency) => ({ latency }));
+    const latencies = (value: unknown) =>
+      fromDefinition
+        .apply(rows, fromDefinition.coerce({ latency: value }))
+        .map((row) => row.latency);
+    // slider { min: 0, max: 5000 }: `< 5000` would drop 5000 and 7000
+    expect(latencies({ operator: "lt", value: 99999 })).toEqual([
+      0, 2500, 5000, 7000,
+    ]);
+    // `> 0` would drop 0
+    expect(latencies({ operator: "gt", value: -1 })).toEqual([
+      0, 2500, 5000, 7000,
+    ]);
+    // a range is still clamped
+    expect(fromDefinition.coerce({ latency: [-1, 99999] })).toEqual({
+      latency: [0, 5000],
+    });
+  });
+
+  it("coerce gives a slider comparison the shape its field serializes", () => {
+    const { definition: fields } = generateFilterSchema(
+      definition,
+      {},
+      { operators: ["gt", "gte", "lt", "lte"] },
+    );
+    for (const value of [500, "500", [500]]) {
+      const { latency } = fromDefinition.coerce({
+        latency: { operator: "gte", value },
+      });
+      expect(latency).toEqual({ operator: "gte", value: [500] });
+      // a bare number under the operator made this throw
+      expect(fields.latency._config.serialize(latency as never)).toBe(">=500");
+    }
+    // a number input keeps the bare number
+    const port = defineFilters([
+      { key: "port", type: "input", kind: "number" },
+    ]);
+    expect(port.coerce({ port: { operator: "gte", value: "443" } })).toEqual({
+      port: { operator: "gte", value: 443 },
+    });
+    // two numbers are not a comparison
+    expect(
+      fromDefinition.coerce({ latency: { operator: "gte", value: [1, 2] } }),
+    ).toEqual({});
+  });
+
+  it("coerce drops an operator value with nothing left, or a wrong operator", () => {
+    expect(
+      fromDefinition.coerce({
+        status: not([418]),
+        level: not([]),
+        latency: not([1, 2]),
+        date: { operator: "gt", value: day(1) },
+        host: { operator: "gt", value: "a" },
+      }),
+    ).toEqual({});
+  });
+
+  it("coerce is idempotent with operators", () => {
+    const once = fromDefinition.coerce({
+      status: not(["200"]),
+      latency: { operator: "lt", value: "100" },
+    });
+    expect(fromDefinition.coerce(once)).toEqual(once);
   });
 });
 

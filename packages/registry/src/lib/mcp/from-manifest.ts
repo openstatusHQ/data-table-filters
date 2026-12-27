@@ -42,8 +42,14 @@ import {
   viewToolMeta,
 } from "./app";
 import { deserializeFilters } from "./deserialize";
-import { schemaToZod } from "./schema-to-zod";
+import { schemaToZod, sortableColumns, sortListZod } from "./schema-to-zod";
 import { methodNotAllowed, serveStateless } from "./server";
+import {
+  COLUMNS_DESCRIPTION,
+  facetLimitZod,
+  limitFacets,
+  pickColumns,
+} from "./shape";
 import type { TableMCPManifestConfig } from "./types";
 import {
   buildViewUrl,
@@ -179,11 +185,20 @@ export function deriveManifestTool(
   options: { sharedViews?: boolean } = {},
 ): ManifestTool {
   const definition = deserializeSchema(withoutReservedFilters(manifest.schema));
-  const filterSchema = generateFilterSchema(definition, {
-    sort: field.sort(),
-    size: field.number(),
-    cursor: field.string(),
-  }).definition;
+  // Filter operators only when the endpoint declares them: the tool's input
+  // then takes `{ operator, value }`, written to the query as a prefix.
+  // Several sorts only when the endpoint declares `multiSort`: one that reads
+  // a single sort would take `a.desc,b.asc` for one unknown column.
+  const multiSort = manifest.capabilities.multiSort === true;
+  const filterSchema = generateFilterSchema(
+    definition,
+    {
+      sort: multiSort ? field.multiSort() : field.sort(),
+      size: field.number(),
+      cursor: field.string(),
+    },
+    { operators: manifest.capabilities.filterOperators ?? [] },
+  ).definition;
 
   const filtersZod = schemaToZod(filterSchema);
   const shape = { ...filtersZod.shape };
@@ -192,12 +207,13 @@ export function deriveManifestTool(
     .filter((column) => column.sortable)
     .map((column) => column.key);
   if (sortable.length > 0) {
-    shape.sort = z
-      .object({
-        id: z.enum(sortable as [string, ...string[]]),
-        desc: z.boolean(),
-      })
-      .optional();
+    const sort = z.object({
+      id: z.enum(sortable as [string, ...string[]], {
+        error: sortableColumns(sortable),
+      }),
+      desc: z.boolean(),
+    });
+    shape.sort = multiSort ? sortListZod(sort, sortable) : sort.optional();
   } else {
     delete shape.sort;
   }
@@ -345,7 +361,11 @@ export function createTableMCPHandlerFromManifest(
     // same request the table itself sends on first load.
     const { defaults } = tool.manifest;
     if (defaults?.sort && filters.sort === undefined) {
-      filters.sort = defaults.sort;
+      // A multi-sort field holds a list.
+      filters.sort =
+        tool.filterSchema.sort?._config.type === "multiSort"
+          ? [defaults.sort]
+          : defaults.sort;
     }
     if (defaults?.size !== undefined && filters.size === undefined) {
       filters.size = defaults.size;
@@ -499,6 +519,7 @@ export function createTableMCPHandlerFromManifest(
       version: "1.0.0",
     });
     const { capabilities } = tool.manifest;
+    const columnKeys = tool.manifest.schema.columns.map((column) => column.key);
 
     server.registerTool(
       "query_table",
@@ -507,6 +528,20 @@ export function createTableMCPHandlerFromManifest(
         inputSchema: {
           filters: tool.filtersZod.optional(),
           format: z.enum(tool.formats).default("json"),
+          ...(columnKeys.length > 0
+            ? {
+                columns: z
+                  .array(
+                    z.enum(columnKeys as [string, ...string[]], {
+                      error: `Columns: ${columnKeys.join(", ")}`,
+                    }),
+                  )
+                  .optional()
+                  .describe(COLUMNS_DESCRIPTION),
+              }
+            : {}),
+          // Only where there are facets to cut.
+          ...(capabilities.facets ? { facetLimit: facetLimitZod } : {}),
           // Only offered when there is a page to link to.
           ...(viewBase
             ? { view: z.string().optional().describe(VIEW_PARAM_DESCRIPTION) }
@@ -561,11 +596,18 @@ export function createTableMCPHandlerFromManifest(
             format === "metadata" && capabilities.facets
               ? {
                   ...counts,
-                  facets: pickFacets(tool.manifest, meta.facets),
+                  facets: limitFacets(
+                    pickFacets(tool.manifest, meta.facets),
+                    "facetLimit" in args ? args.facetLimit : undefined,
+                  ),
                   ...shared,
                 }
               : {
-                  rows: payload.data,
+                  rows: pickColumns(
+                    payload.data,
+                    "columns" in args ? args.columns : undefined,
+                    columnKeys,
+                  ).rows,
                   ...counts,
                   nextCursor: payload.nextCursor ?? null,
                   ...shared,

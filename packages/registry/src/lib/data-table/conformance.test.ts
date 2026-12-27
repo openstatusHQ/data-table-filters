@@ -2,6 +2,7 @@ import {
   col,
   createTableManifest,
   createTableSchema,
+  type SchemaJSON,
   type TableCapabilities,
   type TableManifest,
 } from "@dtf/registry/lib/table-schema";
@@ -723,6 +724,423 @@ describe("runEndpointConformance", () => {
 
     expect(parsed).toBeGreaterThan(0);
     expect(report.ok).toBe(true);
+  });
+});
+
+describe("filter operators", () => {
+  const operatorSchema = createTableSchema({
+    uuid: col.string().label("ID"),
+    level: col.enum(["error", "info"]).label("Level").filterable("checkbox"),
+    latency: col
+      .number()
+      .label("Latency")
+      .filterable("slider", { min: 0, max: 100 }),
+  });
+  const declares = (filterOperators: TableCapabilities["filterOperators"]) =>
+    createTableManifest({
+      schema: operatorSchema,
+      primaryKey: "uuid",
+      capabilities: { filterRowCount: true, filterOperators },
+    });
+
+  const all: Row[] = [
+    { uuid: "a", level: "info", latency: 10 },
+    { uuid: "b", level: "error", latency: 20 },
+    { uuid: "c", level: "info", latency: 30 },
+    { uuid: "d", level: null, latency: null },
+  ];
+
+  /** An endpoint over `all`; `read` is how it interprets each filter. */
+  function server(read: {
+    level?: (value: string, row: Row) => boolean;
+    latency?: (value: string, row: Row) => boolean;
+  }) {
+    const level =
+      read.level ??
+      ((value, row) =>
+        value.startsWith("!")
+          ? row.level !== value.slice(1)
+          : row.level === value);
+    const latency =
+      read.latency ??
+      ((value, row) =>
+        value.startsWith(">=")
+          ? typeof row.latency === "number" && row.latency >= +value.slice(2)
+          : typeof row.latency === "number" && row.latency < +value.slice(1));
+    return endpoint({
+      body: (params) => {
+        const rows = all.filter(
+          (row) =>
+            (!params.has("level") || level(params.get("level")!, row)) &&
+            (!params.has("latency") || latency(params.get("latency")!, row)),
+        );
+        return {
+          data: rows,
+          meta: { filterRowCount: rows.length },
+          nextCursor: null,
+          prevCursor: null,
+        };
+      },
+    });
+  }
+
+  const run = (
+    filterOperators: TableCapabilities["filterOperators"],
+    fake: ReturnType<typeof endpoint>,
+  ) =>
+    runEndpointConformance({
+      url: "https://api.example.com/logs",
+      manifest: declares(filterOperators),
+      fetch: fake.fetch,
+      size: 10,
+    });
+
+  it("records nothing for an endpoint that declares none", async () => {
+    const report = await run(undefined, server({}));
+    expect(report.checks.map((c) => c.id)).not.toContain("operator-not");
+    expect(report.checks.map((c) => c.id)).not.toContain("operator-compare");
+    expect(report.checks.map((c) => c.id)).not.toContain("operators-unprobed");
+  });
+
+  it("passes an endpoint that negates and compares", async () => {
+    const fake = server({});
+    const report = await run(["not", "gte", "lt"], fake);
+    expect(check(report, "operator-not").status).toBe("pass");
+    expect(check(report, "operator-compare").status).toBe("pass");
+    const queries = fake.calls.map((url) => decodeURIComponent(url));
+    expect(queries).toContain(
+      "https://api.example.com/logs?size=10&level=!info",
+    );
+    expect(queries).toContain(
+      "https://api.example.com/logs?size=10&latency=>=10",
+    );
+    expect(queries).toContain(
+      "https://api.example.com/logs?size=10&latency=<10",
+    );
+  });
+
+  it("catches an endpoint that reads `!info` as a value and returns everything", async () => {
+    const report = await run(
+      ["not"],
+      server({
+        level: (value, row) => value.startsWith("!") || row.level === value,
+      }),
+    );
+    expect(check(report, "operator-not")).toMatchObject({
+      status: "fail",
+      detail: expect.stringContaining('whose level is "info"'),
+    });
+  });
+
+  it("catches a negation that drops the rows with no value", async () => {
+    // `NOT (level = 'info')` in SQL: NULL is neither, so the row vanishes.
+    const report = await run(
+      ["not"],
+      server({
+        level: (value, row) =>
+          value.startsWith("!")
+            ? row.level !== null && row.level !== value.slice(1)
+            : row.level === value,
+      }),
+    );
+    expect(check(report, "operator-not")).toMatchObject({
+      status: "fail",
+      detail: expect.stringContaining("exact complement"),
+    });
+  });
+
+  // A log table takes rows between the three requests the counts come from.
+  describe("on a table that is taking rows", () => {
+    /** `server({})` over a table that gains a row on every request. */
+    function growing(level: (value: string, row: Row) => boolean) {
+      let requests = 0;
+      return endpoint({
+        body: (params) => {
+          const table = [
+            ...all,
+            ...Array.from({ length: requests++ }, (_, i) => ({
+              uuid: `new-${i}`,
+              level: "error",
+              latency: 5,
+            })),
+          ];
+          const rows = table.filter(
+            (row) => !params.has("level") || level(params.get("level")!, row),
+          );
+          return {
+            data: rows,
+            meta: { filterRowCount: rows.length },
+            nextCursor: null,
+            prevCursor: null,
+          };
+        },
+      });
+    }
+    const complement = (value: string, row: Row) =>
+      value.startsWith("!")
+        ? row.level !== value.slice(1)
+        : row.level === value;
+
+    it("does not fail the counts for moving, and says they were not compared", async () => {
+      const fake = growing(complement);
+      const report = await run(["not"], fake);
+      expect(check(report, "operator-not")).toMatchObject({
+        status: "pass",
+        detail: expect.stringContaining("the row count moved from 4 to"),
+      });
+      expect(report.ok).toBe(true);
+    });
+
+    it("still catches a negation that returns the rows it should drop", async () => {
+      const report = await run(
+        ["not"],
+        growing((value, row) => value.startsWith("!") || row.level === value),
+      );
+      expect(check(report, "operator-not")).toMatchObject({
+        status: "fail",
+        detail: expect.stringContaining('whose level is "info"'),
+      });
+    });
+  });
+
+  it("asks for the total again only when the counts do not add up", async () => {
+    const total = (fake: ReturnType<typeof endpoint>) =>
+      fake.calls.filter((url) => url.endsWith("?size=10")).length;
+
+    const exact = server({});
+    await run(["not"], exact);
+    expect(total(exact)).toBe(1);
+
+    // A still table whose negation drops the rows with no value: asked again,
+    // found unchanged, failed.
+    const lossy = server({
+      level: (value, row) =>
+        value.startsWith("!")
+          ? row.level !== null && row.level !== value.slice(1)
+          : row.level === value,
+    });
+    const report = await run(["not"], lossy);
+    expect(total(lossy)).toBe(2);
+    expect(check(report, "operator-not").status).toBe("fail");
+  });
+
+  it("keeps the failure when the total cannot be read again", async () => {
+    let totals = 0;
+    const report = await run(
+      ["not"],
+      endpoint({
+        // The first unfiltered request answers, the second one does not.
+        status: (params) =>
+          !params.has("level") && !params.has("__dtf_unknown_param")
+            ? ++totals > 1
+              ? 500
+              : null
+            : null,
+        body: (params) => {
+          const value = params.get("level");
+          const rows = all.filter(
+            (row) =>
+              value === null ||
+              (value.startsWith("!")
+                ? row.level !== null && row.level !== value.slice(1)
+                : row.level === value),
+          );
+          return {
+            data: rows,
+            meta: { filterRowCount: rows.length },
+            nextCursor: null,
+            prevCursor: null,
+          };
+        },
+      }),
+    );
+    expect(totals).toBe(2);
+    expect(check(report, "operator-not")).toMatchObject({
+      status: "fail",
+      detail: expect.stringContaining("exact complement"),
+    });
+  });
+
+  it("writes the probe value with the client's escape", async () => {
+    const fake = endpoint({
+      rows: () => [{ uuid: "a", level: "!odd", latency: 1 }],
+    });
+    await run(["not"], fake);
+    const queries = fake.calls.map((url) => decodeURIComponent(url));
+    // `~` marks the value as literal, also after the `!` prefix.
+    expect(queries).toContain(
+      "https://api.example.com/logs?size=10&level=~!odd",
+    );
+    expect(queries).toContain(
+      "https://api.example.com/logs?size=10&level=!~!odd",
+    );
+  });
+
+  describe("declared operators it does not probe", () => {
+    it("are named in a skip, so a pass does not read as full coverage", async () => {
+      const report = await run(
+        ["not", "is", "isNot", "gt", "gte", "lt", "lte"],
+        server({}),
+      );
+      expect(check(report, "operators-unprobed")).toMatchObject({
+        status: "skip",
+        detail: expect.stringContaining("not probed: is, isNot, gt, lte."),
+      });
+      expect(report.ok).toBe(true);
+    });
+
+    it("records nothing when every declared operator is probed", async () => {
+      const report = await run(["not", "gte", "lt"], server({}));
+      expect(report.checks.map((c) => c.id)).not.toContain(
+        "operators-unprobed",
+      );
+    });
+  });
+
+  it("catches a comparison the endpoint ignores", async () => {
+    const report = await run(["gte", "lt"], server({ latency: () => true }));
+    expect(check(report, "operator-compare")).toMatchObject({
+      status: "fail",
+      detail: expect.stringContaining("latency=<10"),
+    });
+  });
+
+  it("fails when the endpoint rejects the operator it declared", async () => {
+    const report = await run(
+      ["not"],
+      endpoint({
+        rows: () => all,
+        status: (params) => (params.get("level")?.startsWith("!") ? 400 : null),
+      }),
+    );
+    expect(check(report, "operator-not").status).toBe("fail");
+  });
+
+  it("skips when no row offers a value to probe with", async () => {
+    const report = await run(
+      ["not", "gte"],
+      endpoint({ rows: () => [{ uuid: "a", level: null, latency: null }] }),
+    );
+    expect(check(report, "operator-not").status).toBe("skip");
+    expect(check(report, "operator-compare").status).toBe("skip");
+  });
+});
+
+describe("multi-column sort", () => {
+  const sortSchema = createTableSchema({
+    uuid: col.string().label("ID"),
+    date: col.timestamp().label("Date").sortable(),
+    status: col.number().label("Status").sortable(),
+    latency: col.number().label("Latency").sortable(),
+  });
+  const declares = (
+    multiSort?: boolean,
+    schema: { toJSON(): SchemaJSON } = sortSchema,
+  ) =>
+    createTableManifest({
+      schema,
+      primaryKey: "uuid",
+      capabilities: multiSort === undefined ? {} : { multiSort },
+    });
+
+  const all: Row[] = [
+    { uuid: "a", date: 1, status: 500, latency: 10 },
+    { uuid: "b", date: 2, status: 200, latency: 30 },
+    { uuid: "c", date: 3, status: 200, latency: 20 },
+  ];
+
+  /** An endpoint over `all` that orders by what `read` makes of `sort`. */
+  function server(read: (sort: string) => { id: string; desc: boolean }[]) {
+    return endpoint({
+      body: (params) => {
+        const sorts = params.has("sort") ? read(params.get("sort")!) : [];
+        const rows = [...all].sort((a, b) => {
+          for (const { id, desc } of sorts) {
+            const order = Number(a[id]) - Number(b[id]);
+            if (order) return desc ? -order : order;
+          }
+          return 0;
+        });
+        return { data: rows, meta: {}, nextCursor: null, prevCursor: null };
+      },
+    });
+  }
+  const entry = (text: string) => ({
+    id: text.slice(0, text.lastIndexOf(".")),
+    desc: text.endsWith(".desc"),
+  });
+  const splits = (sort: string) => sort.split(",").map(entry);
+  // What a 0.0.x endpoint does: one column, which the list does not name.
+  const single = (sort: string) => (sort.includes(",") ? [] : [entry(sort)]);
+
+  const run = (manifest: TableManifest, fake: ReturnType<typeof endpoint>) =>
+    runEndpointConformance({
+      url: "https://api.example.com/logs",
+      manifest,
+      fetch: fake.fetch,
+      size: 10,
+    });
+
+  it("records nothing, and sends no list, to an endpoint that does not declare it", async () => {
+    for (const manifest of [declares(), declares(false)]) {
+      const fake = server(single);
+      const report = await run(manifest, fake);
+      expect(report.checks.map((c) => c.id)).not.toContain("multi-sort");
+      expect(fake.calls.some((url) => url.includes("sort="))).toBe(false);
+    }
+  });
+
+  it("passes an endpoint that reads the list entry by entry", async () => {
+    const fake = server(splits);
+    const report = await run(declares(true), fake);
+    expect(check(report, "multi-sort")).toMatchObject({
+      status: "pass",
+      description: "splits a `sort` list into its entries",
+    });
+    // The timestamp column, the likely cursor, is the second entry.
+    expect(fake.calls.map((url) => decodeURIComponent(url))).toContain(
+      "https://api.example.com/logs?size=10&sort=status.asc,latency.desc",
+    );
+  });
+
+  // Named for what it proves: the order within ties belongs to an endpoint's
+  // cursor when it has one, so the second entry cannot be held to it.
+  it("passes an endpoint that splits the list and orders by the first entry alone, and says so", async () => {
+    const report = await run(
+      declares(true),
+      server((sort) => splits(sort).slice(0, 1)),
+    );
+    expect(check(report, "multi-sort")).toMatchObject({
+      status: "pass",
+      detail: expect.stringContaining(
+        '"latency" gives the rows it left tied is not checked',
+      ),
+    });
+  });
+
+  it("fails an endpoint that reads the list as one column", async () => {
+    const report = await run(declares(true), server(single));
+    expect(check(report, "multi-sort")).toMatchObject({
+      status: "fail",
+      detail: expect.stringContaining("not read entry by entry"),
+    });
+  });
+
+  it("fails an endpoint that rejects the list", async () => {
+    const fake = endpoint({
+      status: (params) => (params.get("sort")?.includes(",") ? 400 : null),
+    });
+    const report = await run(declares(true), fake);
+    expect(check(report, "multi-sort").status).toBe("fail");
+  });
+
+  it("skips when fewer than two columns are sortable", async () => {
+    const schema = createTableSchema({
+      uuid: col.string().label("ID"),
+      status: col.number().label("Status").sortable(),
+    });
+    const report = await run(declares(true, schema), server(splits));
+    expect(check(report, "multi-sort").status).toBe("skip");
   });
 });
 

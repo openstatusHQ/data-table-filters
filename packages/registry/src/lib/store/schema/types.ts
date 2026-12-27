@@ -4,6 +4,8 @@
  * These types define the structure for filter schemas with a fluent API.
  */
 
+import type { FilterOperator } from "@dtf/registry/lib/delimiters";
+
 // Primitive field types
 export type PrimitiveType =
   | "string"
@@ -14,7 +16,7 @@ export type PrimitiveType =
 
 // Field configuration stored internally
 export interface FieldConfig<T> {
-  type: PrimitiveType | "array" | "sort";
+  type: PrimitiveType | "array" | "sort" | "multiSort";
   defaultValue: T;
   delimiter: string;
   serialize: (value: T) => string;
@@ -23,6 +25,12 @@ export interface FieldConfig<T> {
   literals?: readonly string[];
   // For array type
   itemConfig?: FieldConfig<unknown>;
+  /**
+   * The operator prefixes this field reads and writes (`field.withOperators`).
+   * Absent means none: the value is parsed exactly as it was before operators
+   * existed, so `!foo` is the text `!foo`.
+   */
+  operators?: readonly FilterOperator[];
 }
 
 // Field builder interface (fluent API)

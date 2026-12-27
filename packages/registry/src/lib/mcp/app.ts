@@ -4,7 +4,10 @@ import {
   serializeState,
   type SchemaDefinition,
 } from "@dtf/registry/lib/store/schema";
-import { parseSortValue } from "@dtf/registry/lib/store/schema/field";
+import {
+  parseSortList,
+  parseSortValue,
+} from "@dtf/registry/lib/store/schema/field";
 
 /**
  * MCP Apps: the table rendered inside the agent's chat.
@@ -115,9 +118,18 @@ export function pageSearchParams(
     Object.fromEntries(columns.map((key) => [key, schema[key]!])),
     asked,
   );
-  const parsedSort = parseSortValue(asked[sort] ?? "");
-  if (parsedSort && options.sortable.includes(parsedSort.id)) {
-    state[sort] = parsedSort;
+  if (schema[sort]?._config.type === "multiSort") {
+    // A list (the endpoint declares `multiSort`): each entry on its own.
+    const sorts = (parseSortList(asked[sort] ?? "") ?? []).filter((entry) =>
+      options.sortable.includes(entry.id),
+    );
+    if (sorts.length > 0) state[sort] = sorts;
+  } else {
+    // One sort, never split: `a.desc,b.asc` is one column no table has.
+    const parsedSort = parseSortValue(asked[sort] ?? "");
+    if (parsedSort && options.sortable.includes(parsedSort.id)) {
+      state[sort] = parsedSort;
+    }
   }
 
   const params = new URLSearchParams();

@@ -4,8 +4,9 @@ import {
   type AIContext,
   type AIFieldContext,
 } from "./context";
+import type { AIOperatorOptions } from "./output-schema";
 
-export type GenerateAIPromptOptions = {
+export type GenerateAIPromptOptions = AIOperatorOptions & {
   /** Current date/time for resolving relative time expressions like "last hour". */
   now?: Date;
 };
@@ -70,6 +71,29 @@ function formatPrompt(
   lines.push(
     "- For **timerange** filters (date range): return a [start, end] tuple of ISO 8601 datetime strings.",
   );
+  const operators = options?.operators ?? [];
+  if (operators.length > 0) {
+    const has = (name: (typeof operators)[number]) => operators.includes(name);
+    lines.push(
+      '- A value may carry an operator instead: `{ "operator": ..., "value": ... }`. Use one only when the query asks for it; otherwise return the plain value.',
+    );
+    if (has("not")) {
+      lines.push(
+        '  - `"not"` on a **checkbox** filter: none of the listed values. On an **input** filter: does not contain the text (or, for a number, is not equal to it).',
+      );
+    }
+    if (has("is") || has("isNot")) {
+      lines.push(
+        '  - `"is"` / `"isNot"` on a text **input** filter: equals / does not equal the whole text exactly.',
+      );
+    }
+    if (has("gt") || has("gte") || has("lt") || has("lte")) {
+      lines.push(
+        '  - `"gt"`, `"gte"`, `"lt"`, `"lte"` on a **slider** or numeric **input** filter: compare against one number. On a slider it is a list of one, `{ "operator": "gte", "value": [500] }`; on an input it is the number, `{ "operator": "gte", "value": 500 }`. Prefer this over a range when only one bound is given.',
+      );
+    }
+    lines.push("  - A **timerange** filter takes no operator.");
+  }
   lines.push(
     "- Only include fields relevant to the query. Omit fields the user didn't mention or imply.",
   );

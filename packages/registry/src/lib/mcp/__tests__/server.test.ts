@@ -1,4 +1,8 @@
-import { createSchema, field } from "@dtf/registry/lib/store/schema";
+import {
+  createSchema,
+  field,
+  type SchemaDefinition,
+} from "@dtf/registry/lib/store/schema";
 import { describe, expect, it, vi } from "vitest";
 import { createTableMCPHandler } from "../server";
 
@@ -32,12 +36,28 @@ const mockGetData = vi.fn(async (_opts: any) => ({
   },
 }));
 
-function createHandler(overrides?: { getData?: typeof mockGetData }) {
+function createHandler(overrides?: {
+  getData?: (opts: any) => Promise<any>;
+  schema?: SchemaDefinition;
+  sortable?: readonly string[];
+}) {
   return createTableMCPHandler({
-    schema: schema.definition,
+    schema: overrides?.schema ?? schema.definition,
     description: "Test table",
     getData: overrides?.getData ?? mockGetData,
+    sortable: overrides?.sortable,
   });
+}
+
+async function queryTable(
+  handler: ReturnType<typeof createHandler>,
+  args: Record<string, unknown>,
+) {
+  const body = await callHandler(handler, "tools/call", {
+    name: "query_table",
+    arguments: args,
+  });
+  return body;
 }
 
 function jsonRpcRequest(method: string, params?: unknown) {
@@ -177,6 +197,35 @@ describe("createTableMCPHandler", () => {
       expect(content.facets.level.rows).toHaveLength(2);
       // metadata format should not include rows
       expect(content.rows).toBeUndefined();
+    });
+
+    it("hands getData a bare sort and a bare comparison number as lists of one", async () => {
+      const getData = vi.fn(async (_opts: any) => ({ rows: [], total: 0 }));
+      const handler = createTableMCPHandler({
+        schema: {
+          latency: field.withOperators(
+            field.array(field.number()).delimiter("-"),
+            ["gte"],
+          ),
+          sort: field.multiSort(),
+        },
+        description: "Test table",
+        getData,
+      });
+      const body = await callHandler(handler, "tools/call", {
+        name: "query_table",
+        arguments: {
+          filters: {
+            latency: { operator: "gte", value: 500 },
+            sort: { id: "latency", desc: true },
+          },
+        },
+      });
+      expect(body.result.isError).toBeUndefined();
+      expect(getData.mock.calls[0]![0]!.filters).toEqual({
+        latency: { operator: "gte", value: [500] },
+        sort: [{ id: "latency", desc: true }],
+      });
     });
 
     it("passes filters to getData", async () => {
@@ -372,6 +421,193 @@ describe("createTableMCPHandler", () => {
           viewUrl: "/logs",
         }),
       ).toThrow(/absolute URL/);
+    });
+  });
+
+  describe("sortable columns", () => {
+    const sortSchema = { ...schema.definition, sort: field.sort() };
+
+    it("takes any sort id when no sortable list is given", async () => {
+      const getData = vi.fn(async () => ({ rows: [], total: 0 }));
+      const handler = createHandler({ schema: sortSchema, getData });
+      const body = await queryTable(handler, {
+        filters: { sort: { id: "anything", desc: true } },
+      });
+      expect(body.result.isError).toBeUndefined();
+      expect(getData).toHaveBeenCalled();
+    });
+
+    it("lists the sortable columns in the tool schema", async () => {
+      const handler = createHandler({
+        schema: sortSchema,
+        sortable: ["latency", "date"],
+      });
+      const body = await callHandler(handler, "tools/list");
+      const sort =
+        body.result.tools[0].inputSchema.properties.filters.properties.sort;
+      expect(sort.properties.id.enum).toEqual(["latency", "date"]);
+    });
+
+    // Regression: a misspelt sort column used to reach getData, which
+    // ignored it, and the rows came back in the default order with a link
+    // that claimed the sort.
+    it("refuses a sort on any other column, naming the ones it takes", async () => {
+      const getData = vi.fn(async () => ({ rows: [], total: 0 }));
+      const handler = createHandler({
+        schema: sortSchema,
+        getData,
+        sortable: ["latency", "date"],
+      });
+      const body = await queryTable(handler, {
+        filters: { sort: { id: "nonexistent", desc: true } },
+      });
+      expect(JSON.stringify(body)).toContain("Sortable columns: latency, date");
+      expect(getData).not.toHaveBeenCalled();
+    });
+
+    it("limits every entry of a multi-column sort", async () => {
+      const getData = vi.fn(async () => ({ rows: [], total: 0 }));
+      const handler = createHandler({
+        schema: { ...schema.definition, sort: field.multiSort() },
+        getData,
+        sortable: ["latency", "date"],
+      });
+      const ok = await queryTable(handler, {
+        filters: {
+          sort: [
+            { id: "latency", desc: true },
+            { id: "date", desc: false },
+          ],
+        },
+      });
+      expect(ok.result.isError).toBeUndefined();
+      getData.mockClear();
+      const refused = await queryTable(handler, {
+        filters: {
+          sort: [
+            { id: "latency", desc: true },
+            { id: "nope", desc: false },
+          ],
+        },
+      });
+      expect(JSON.stringify(refused)).toContain(
+        "Sortable columns: latency, date",
+      );
+      expect(getData).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("result size", () => {
+    const wide = {
+      rows: Array.from({ length: 30 }, (_, index) => ({
+        value: `id-${index}`,
+        total: index === 7 ? 9 : 1,
+      })),
+      total: 38,
+    };
+    const getData = async () => ({
+      rows: mockRows,
+      total: 2,
+      facets: { id: wide },
+    });
+
+    // Regression: a facet on an id-like column returned one entry per row.
+    it("returns the most frequent facet values, not every one", async () => {
+      const body = await queryTable(createHandler({ getData }), {
+        format: "metadata",
+      });
+      const { facets } = JSON.parse(body.result.content[0].text);
+      expect(facets.id.rows).toHaveLength(20);
+      expect(facets.id.rows[0]).toEqual({ value: "id-7", total: 9 });
+      expect(facets.id.distinct).toBe(30);
+      expect(facets.id.truncated).toBe(true);
+      expect(facets.id.total).toBe(38);
+    });
+
+    it("takes the number of facet values from the call", async () => {
+      const handler = createHandler({ getData });
+      const few = await queryTable(handler, {
+        format: "metadata",
+        facetLimit: 3,
+      });
+      expect(
+        JSON.parse(few.result.content[0].text).facets.id.rows,
+      ).toHaveLength(3);
+      const all = await queryTable(handler, {
+        format: "metadata",
+        facetLimit: 100,
+      });
+      const facet = JSON.parse(all.result.content[0].text).facets.id;
+      expect(facet.rows).toHaveLength(30);
+      expect(facet.truncated).toBeUndefined();
+    });
+
+    it("returns only the columns a call names", async () => {
+      const body = await queryTable(createHandler(), {
+        columns: ["id", "latency"],
+      });
+      expect(JSON.parse(body.result.content[0].text).rows).toEqual([
+        { id: 1, latency: 200 },
+        { id: 2, latency: 50 },
+      ]);
+    });
+
+    // Regression: a column that is real but empty on this page (an optional
+    // `message`) must not be refused as unknown. The rows come back, with a
+    // note the agent can act on if the name was a typo.
+    it("reports a column no returned row has instead of failing", async () => {
+      const body = await queryTable(createHandler(), {
+        columns: ["id", "message"],
+      });
+      expect(body.result.isError).toBeUndefined();
+      expect(JSON.parse(body.result.content[0].text)).toMatchObject({
+        rows: [{ id: 1 }, { id: 2 }],
+        missingColumns: ["message"],
+        availableColumns: ["id", "level", "host", "latency"],
+      });
+    });
+
+    it("adds no note when every named column is there", async () => {
+      const body = await queryTable(createHandler(), { columns: ["id"] });
+      expect(JSON.parse(body.result.content[0].text)).not.toHaveProperty(
+        "missingColumns",
+      );
+    });
+  });
+
+  describe("paging", () => {
+    it("has no nextCursor when the data source gives none", async () => {
+      const body = await queryTable(createHandler(), {});
+      expect(JSON.parse(body.result.content[0].text)).not.toHaveProperty(
+        "nextCursor",
+      );
+    });
+
+    it("passes the data source's nextCursor through", async () => {
+      const handler = createHandler({
+        getData: async () => ({ rows: mockRows, total: 9, nextCursor: 1700 }),
+      });
+      const body = await queryTable(handler, {});
+      expect(JSON.parse(body.result.content[0].text).nextCursor).toBe(1700);
+    });
+
+    it("says null on the last page", async () => {
+      const handler = createHandler({
+        getData: async () => ({ rows: mockRows, total: 2, nextCursor: null }),
+      });
+      const body = await queryTable(handler, {});
+      expect(JSON.parse(body.result.content[0].text).nextCursor).toBeNull();
+    });
+  });
+
+  describe("invalid values", () => {
+    it("names the values a column takes", async () => {
+      const body = await queryTable(createHandler(), {
+        filters: { level: ["fatal"] },
+      });
+      expect(JSON.stringify(body)).toContain(
+        "Allowed values: error, warn, info",
+      );
     });
   });
 });

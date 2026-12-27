@@ -21,7 +21,7 @@ import { Github, Keyboard } from "lucide-react";
 export const SHORTCUTS = [
   { key: "k", label: "Toggle command input" },
   { key: "b", label: "Toggle filter controls" },
-  { key: "u", label: "Reset column order and visibility" },
+  { key: "u", label: "Reset column order, visibility and pinning" },
   { key: "Escape", label: "Reset table filters" },
 ] as const;
 

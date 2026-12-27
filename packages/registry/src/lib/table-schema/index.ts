@@ -101,6 +101,7 @@ export {
   describeSupportedManifestVersions,
   fetchTableManifest,
   isSupportedManifestVersion,
+  lowestManifestVersion,
   isSafeColumnKey,
   isValidHeaderName,
   manifestETag,

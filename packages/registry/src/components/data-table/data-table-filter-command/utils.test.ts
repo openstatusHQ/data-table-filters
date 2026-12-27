@@ -1,11 +1,22 @@
+import {
+  ARRAY_DELIMITER,
+  FILTER_OPERATORS,
+  OPERATOR_PREFIXES,
+  SLIDER_DELIMITER,
+} from "@dtf/registry/lib/delimiters";
+import { field } from "@dtf/registry/lib/store/schema/field";
 import { describe, expect, it } from "vitest";
 import type { DataTableFilterField } from "../types";
 import {
+  columnFiltersParserFromSchema,
+  getCommandInputSegments,
   getFieldValueByType,
   getFilterValue,
   getWordByCaretPosition,
   notEmpty,
+  replaceInputByFieldType,
   serializeFilterValue,
+  splitCommandWordOperator,
   tokenizeFilterInput,
 } from "./utils";
 
@@ -91,6 +102,36 @@ describe("tokenizeFilterInput", () => {
     expect(tokenizeFilterInput('url:"https://example.com/path"')).toEqual([
       ["url", "https://example.com/path"],
     ]);
+  });
+});
+
+describe("tokenizeFilterInput — unchanged by filter operators", () => {
+  // the tokenizer as it was before operators, kept here as the oracle
+  const before = (input: string) => {
+    const results: Array<[string, string]> = [];
+    const regex = /(\w+):(?:"([^"]*)"|'([^']*)'|(\S+))/g;
+    let match;
+    while ((match = regex.exec(input.trim())) !== null) {
+      results.push([match[1], match[2] ?? match[3] ?? match[4]]);
+    }
+    return results;
+  };
+
+  it.each([
+    "level:!error host:=api latency:>=500",
+    'name:!"a b" level:error',
+    "name:='a b' x:y",
+    'name:"!foo" a:"b c" d:\'e f\'',
+    'name:"unclosed level:error',
+    "a: b:c d:",
+    "a:b:c:d e::f",
+    "http://x.y/z?a=b key:v",
+    "  a:1   b:2  ",
+    'a:"" b:\'\' c:"',
+    "a-level:error über:x x:ü",
+    'a:!"b c" d:e',
+  ])("%s", (input) => {
+    expect(tokenizeFilterInput(input)).toEqual(before(input));
   });
 });
 
@@ -284,5 +325,467 @@ describe("notEmpty", () => {
 
   it("returns false for undefined", () => {
     expect(notEmpty(undefined)).toBe(false);
+  });
+});
+
+// ── getCommandInputSegments ──────────────────────────────────────────────────
+
+describe("getCommandInputSegments", () => {
+  type Row = { level: string; host: string; latency: number; secret: string };
+
+  const schema = {
+    level: field.array(field.string()).delimiter(ARRAY_DELIMITER),
+    host: field.string(),
+    latency: field.array(field.number()).delimiter(SLIDER_DELIMITER),
+    secret: field.string(),
+  };
+
+  // what the command passes: its fields, without the commandDisabled ones
+  const filterFields: DataTableFilterField<Row>[] = [
+    { label: "Level", value: "level", type: "checkbox" },
+    { label: "Host", value: "host", type: "input" },
+    { label: "Latency", value: "latency", type: "slider", min: 0, max: 5000 },
+  ];
+
+  const get = (input: string, currentWord?: string) =>
+    getCommandInputSegments({ input, schema, filterFields, currentWord });
+
+  it("splits text and filters, keeping the gaps", () => {
+    expect(get("level:error,warn  host:api ")).toEqual([
+      {
+        type: "filter",
+        text: "level:error,warn",
+        key: "level:",
+        invalid: false,
+      },
+      { type: "text", text: "  " },
+      { type: "filter", text: "host:api", key: "host:", invalid: false },
+      { type: "text", text: " " },
+    ]);
+  });
+
+  it("gives the input back when its texts are joined", () => {
+    for (const input of [
+      "",
+      "   ",
+      "level:error",
+      ' level:error  host:"a b" show me slow requests latency:100-2000 ',
+      "foo:bar level: latency:abc a-level:error host:'x y'z",
+      "errors from last week: host:api",
+    ]) {
+      expect(
+        get(input)
+          .map((s) => s.text)
+          .join(""),
+      ).toBe(input);
+    }
+  });
+
+  it("keeps a quoted value with spaces in one filter", () => {
+    expect(get('host:"api acme" x')).toEqual([
+      { type: "filter", text: 'host:"api acme"', key: "host:", invalid: false },
+      { type: "text", text: " x" },
+    ]);
+  });
+
+  it("leaves unknown keys, disabled fields and sentences as text", () => {
+    expect(get("foo:bar secret:x errors since: monday")).toEqual([
+      { type: "text", text: "foo:bar secret:x errors since: monday" },
+    ]);
+  });
+
+  // The parser has always read a key that starts mid-word, so the highlight
+  // shows it: the two must agree on what the table filters by.
+  it("draws a key that starts mid-word, as the parser reads it", () => {
+    expect(get("a-level:error")).toEqual([
+      { type: "text", text: "a-" },
+      { type: "filter", text: "level:error", key: "level:", invalid: false },
+    ]);
+    expect(
+      columnFiltersParserFromSchema({ schema, filterFields }).parse(
+        "a-level:error",
+      ),
+    ).toEqual({ level: ["error"] });
+  });
+
+  it("flags a value the field cannot parse", () => {
+    expect(get("latency:abc latency:100-2000")).toEqual([
+      { type: "filter", text: "latency:abc", key: "latency:", invalid: true },
+      { type: "text", text: " " },
+      {
+        type: "filter",
+        text: "latency:100-2000",
+        key: "latency:",
+        invalid: false,
+      },
+    ]);
+  });
+
+  it("flags a checkbox value outside the field's declared options", () => {
+    const withOptions: DataTableFilterField<Row>[] = [
+      {
+        label: "Level",
+        value: "level",
+        type: "checkbox",
+        options: ["success", "error"].map((v) => ({ label: v, value: v })),
+      },
+    ];
+    const invalid = (input: string) =>
+      getCommandInputSegments({ input, schema, filterFields: withOptions }).map(
+        (s) => s.type === "filter" && s.invalid,
+      );
+    expect(invalid("level:eror")).toEqual([true]);
+    expect(invalid("level:error")).toEqual([false]);
+    expect(invalid("level:error,success")).toEqual([false]);
+    // one wrong entry is enough
+    expect(invalid("level:error,sucess")).toEqual([true]);
+  });
+
+  it("accepts any checkbox value when the options come from the data", () => {
+    expect(get("level:anything")[0]).toMatchObject({ invalid: false });
+  });
+
+  it("never flags the word being typed", () => {
+    expect(get("latency:abc", "latency:abc")[0]).toMatchObject({
+      invalid: false,
+    });
+  });
+
+  it("highlights exactly the filters the parser reads", () => {
+    const input = 'level:error host:"a b" latency:100-2000 foo:bar';
+    const highlighted = get(input)
+      .filter((s) => s.type === "filter" && !s.invalid)
+      .map((s) => s.text.slice(0, s.text.indexOf(":")));
+    const parsed = columnFiltersParserFromSchema({
+      schema,
+      filterFields,
+    }).parse(input);
+    expect(highlighted).toEqual(Object.keys(parsed));
+  });
+});
+
+// ── filter operators ─────────────────────────────────────────────────────────
+
+describe("filter operators in the command", () => {
+  type Row = {
+    level: string;
+    method: string;
+    host: string;
+    latency: number;
+    status: number;
+    name: string;
+  };
+
+  const plain = {
+    level: field.array(field.stringLiteral(["error", "warn", "info"] as const)),
+    method: field.array(field.string()).delimiter(ARRAY_DELIMITER),
+    host: field.string(),
+    latency: field.array(field.number()).delimiter(SLIDER_DELIMITER),
+    status: field.array(field.number()).delimiter(ARRAY_DELIMITER),
+    name: field.string(),
+  };
+  const schema = {
+    level: field.withOperators(plain.level, ["not"]),
+    method: field.withOperators(plain.method, ["not"]),
+    host: field.withOperators(plain.host, ["not", "is", "isNot"]),
+    latency: field.withOperators(plain.latency, ["gt", "gte", "lt", "lte"]),
+    status: field.withOperators(plain.status, ["not"]),
+    // no operators on this one: `!` is text, as on every field before 0.1.0
+    name: plain.name,
+  };
+
+  const filterFields: DataTableFilterField<Row>[] = [
+    {
+      label: "Level",
+      value: "level",
+      type: "checkbox",
+      options: ["error", "warn", "info"].map((v) => ({ label: v, value: v })),
+    },
+    { label: "Method", value: "method", type: "checkbox" },
+    { label: "Host", value: "host", type: "input" },
+    { label: "Latency", value: "latency", type: "slider", min: 0, max: 5000 },
+    { label: "Status", value: "status", type: "checkbox" },
+    { label: "Name", value: "name", type: "input" },
+  ];
+
+  const parser = columnFiltersParserFromSchema({ schema, filterFields });
+  const legacy = columnFiltersParserFromSchema({ schema: plain, filterFields });
+  const get = (input: string, currentWord?: string) =>
+    getCommandInputSegments({ input, schema, filterFields, currentWord });
+
+  it.each([
+    ["level:!error", { level: { operator: "not", value: ["error"] } }],
+    [
+      "method:!GET,POST",
+      { method: { operator: "not", value: ["GET", "POST"] } },
+    ],
+    [
+      "host:=api.acme-shop.com",
+      { host: { operator: "is", value: "api.acme-shop.com" } },
+    ],
+    ["host:!=api", { host: { operator: "isNot", value: "api" } }],
+    ["host:!api", { host: { operator: "not", value: "api" } }],
+    ["latency:>500", { latency: { operator: "gt", value: [500] } }],
+    ["latency:>=500", { latency: { operator: "gte", value: [500] } }],
+    ["latency:<500", { latency: { operator: "lt", value: [500] } }],
+    ["latency:<=500", { latency: { operator: "lte", value: [500] } }],
+    ["status:!200", { status: { operator: "not", value: [200] } }],
+  ])("parses %s and writes it back", (input, expected) => {
+    expect(parser.parse(input)).toEqual(expected);
+    const columnFilters = Object.entries(expected).map(([id, value]) => ({
+      id,
+      value,
+    }));
+    expect(parser.serialize(columnFilters)).toBe(`${input} `);
+  });
+
+  it("reads values without an operator as before", () => {
+    const input = 'level:error,warn host:"a b" latency:100-2000 status:200';
+    expect(parser.parse(input)).toEqual(legacy.parse(input));
+    expect(parser.parse(input)).toEqual({
+      level: ["error", "warn"],
+      host: "a b",
+      latency: [100, 2000],
+      status: [200],
+    });
+    // a single slider value is still the degenerate range
+    expect(parser.parse("latency:500")).toEqual({ latency: [500, 500] });
+  });
+
+  it("a schema without operators reads every input as it always did", () => {
+    for (const input of [
+      "level:!error",
+      "host:!foo",
+      'host:"!foo"',
+      'host:!"a b" level:error',
+      "host:=x latency:>500",
+      "name:~x",
+    ]) {
+      const tuples = Object.fromEntries(tokenizeFilterInput(input));
+      const expected: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(tuples)) {
+        const parsed = plain[key as keyof typeof plain]._config.parse(value);
+        if (parsed !== null) expected[key] = parsed;
+      }
+      expect(legacy.parse(input), input).toEqual(expected);
+    }
+    expect(legacy.parse("host:!foo")).toEqual({ host: "!foo" });
+    expect(legacy.serialize([{ id: "host", value: "!foo" }])).toBe(
+      "host:!foo ",
+    );
+    // on the schema with operators, a field without them is read the same
+    expect(parser.parse("name:!foo")).toEqual({ name: "!foo" });
+    expect(parser.serialize([{ id: "name", value: "!foo" }])).toBe(
+      "name:!foo ",
+    );
+  });
+
+  it("quotes make the value literal; the operator stands before the quote", () => {
+    expect(parser.parse('host:"!foo"')).toEqual({ host: "!foo" });
+    expect(parser.parse('host:!"foo bar"')).toEqual({
+      host: { operator: "not", value: "foo bar" },
+    });
+    expect(parser.parse("host:='a b'")).toEqual({
+      host: { operator: "is", value: "a b" },
+    });
+    expect(parser.parse('host:!"=foo"')).toEqual({
+      host: { operator: "not", value: "=foo" },
+    });
+  });
+
+  it("writes a literal that starts like an operator in quotes", () => {
+    for (const [value, text] of [
+      ["!foo", 'host:"!foo" '],
+      ["=foo", 'host:"=foo" '],
+      ["~foo", 'host:"~foo" '],
+      ["a b", 'host:"a b" '],
+      [{ operator: "not", value: "foo bar" }, 'host:!"foo bar" '],
+      [{ operator: "not", value: "=foo" }, 'host:!"=foo" '],
+    ] as const) {
+      expect(parser.serialize([{ id: "host", value }])).toBe(text);
+      expect(parser.parse(text)).toEqual({ host: value });
+    }
+  });
+
+  it("reads every operator before a quote", () => {
+    const all = { host: field.withOperators(plain.host, FILTER_OPERATORS) };
+    const every = columnFiltersParserFromSchema({
+      schema: all,
+      filterFields,
+    });
+    for (const operator of FILTER_OPERATORS) {
+      const prefix = OPERATOR_PREFIXES[operator];
+      expect(every.parse(`host:${prefix}"a b"`), prefix).toEqual({
+        host: { operator, value: "a b" },
+      });
+      expect(every.parse(`host:${prefix}x y`), prefix).toEqual({
+        host: { operator, value: "x" },
+      });
+    }
+  });
+
+  it("a comparison on a slider takes exactly one number", () => {
+    expect(parser.parse("latency:>=-5")).toEqual({
+      latency: { operator: "gte", value: [-5] },
+    });
+    expect(
+      parser.serialize([
+        { id: "latency", value: { operator: "gte", value: [-5] } },
+      ]),
+    ).toBe("latency:>=-5 ");
+    // a range under a comparison is not a filter, and is drawn as invalid
+    expect(parser.parse("latency:>=100-500")).toEqual({});
+    expect(get("latency:>=100-500")).toEqual([
+      {
+        type: "filter",
+        text: "latency:>=100-500",
+        key: "latency:",
+        invalid: true,
+      },
+    ]);
+  });
+
+  it("ignores an operator the field does not take", () => {
+    expect(parser.parse("latency:!5 level:=error host:>5")).toEqual({});
+  });
+
+  it("highlights the operator as part of the value", () => {
+    expect(get("level:!error,warn latency:>=500")).toEqual([
+      {
+        type: "filter",
+        text: "level:!error,warn",
+        key: "level:",
+        invalid: false,
+      },
+      { type: "text", text: " " },
+      {
+        type: "filter",
+        text: "latency:>=500",
+        key: "latency:",
+        invalid: false,
+      },
+    ]);
+  });
+
+  it("flags an operator the field does not take, or one with a bad value", () => {
+    for (const input of [
+      "latency:!5",
+      "level:=error",
+      "host:>5",
+      "level:!nope",
+      "level:!",
+      "latency:>abc",
+    ]) {
+      expect(get(input)[0], input).toMatchObject({
+        type: "filter",
+        text: input,
+        invalid: true,
+      });
+    }
+    // still never the word being typed
+    expect(get("level:!", "level:!")[0]).toMatchObject({ invalid: false });
+  });
+
+  it("keeps an operator and its quoted value in one filter", () => {
+    expect(get('host:!"a b" level:error')[0]).toEqual({
+      type: "filter",
+      text: 'host:!"a b"',
+      key: "host:",
+      invalid: false,
+    });
+  });
+
+  it("gives the input back when its texts are joined", () => {
+    for (const input of [
+      "level:!error,warn  host:=api.acme.com ",
+      ' host:!"a b"   latency:>=500 and text',
+      "latency:!5 level:= host:>5 name:!x",
+      'host:!"unclosed level:!error',
+      "level:!error host:!=a latency:<=1 status:!200,500 foo:!bar",
+    ]) {
+      expect(
+        get(input)
+          .map((segment) => segment.text)
+          .join(""),
+      ).toBe(input);
+    }
+  });
+
+  it("highlights exactly the filters the parser reads", () => {
+    const input =
+      'level:!error host:!"a b" latency:>=100 status:!200 name:!x method:=GET foo:!bar';
+    const highlighted = get(input)
+      .filter((s) => s.type === "filter" && !s.invalid)
+      .map((s) => s.text.slice(0, s.text.indexOf(":")));
+    expect(highlighted).toEqual(Object.keys(parser.parse(input)));
+    expect(highlighted).toEqual(["level", "host", "latency", "status", "name"]);
+  });
+
+  describe("splitCommandWordOperator", () => {
+    it("splits the operator off the word being typed", () => {
+      expect(splitCommandWordOperator({ word: "level:!err", schema })).toEqual({
+        word: "level:err",
+        prefix: "!",
+      });
+      expect(splitCommandWordOperator({ word: "host:!=a", schema })).toEqual({
+        word: "host:a",
+        prefix: "!=",
+      });
+      expect(splitCommandWordOperator({ word: "level:!", schema })).toEqual({
+        word: "level:",
+        prefix: "!",
+      });
+    });
+
+    it("leaves everything else alone", () => {
+      for (const word of [
+        "",
+        "level",
+        "level:err",
+        "name:!x", // no operators on the field
+        "level:=err", // not one of the field's operators
+        "nope:!x",
+        "toString:!x",
+      ]) {
+        expect(splitCommandWordOperator({ word, schema })).toEqual({
+          word,
+          prefix: "",
+        });
+      }
+      expect(
+        splitCommandWordOperator({ word: "level:!err", schema: plain }),
+      ).toEqual({ word: "level:!err", prefix: "" });
+    });
+
+    it("lets a suggestion match and keeps the operator on the pick", () => {
+      const { word, prefix } = splitCommandWordOperator({
+        word: "level:!err",
+        schema,
+      });
+      expect(
+        getFilterValue({ value: "level:error", search: "", currentWord: word }),
+      ).toBe(1);
+      expect(
+        replaceInputByFieldType({
+          prev: "host:api level:!err",
+          currentWord: "level:!err",
+          optionValue: "error",
+          value: "level:error",
+          field: filterFields[0]!,
+          operatorPrefix: prefix,
+        }),
+      ).toBe("host:api level:!error ");
+      // a second value after the delimiter keeps the operator as it is
+      expect(
+        replaceInputByFieldType({
+          prev: "level:!error,wa",
+          currentWord: "level:!error,wa",
+          optionValue: "warn",
+          value: "level:warn",
+          field: filterFields[0]!,
+          operatorPrefix: "!",
+        }),
+      ).toBe("level:!error,warn ");
+    });
   });
 });

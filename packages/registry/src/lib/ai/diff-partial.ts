@@ -38,6 +38,9 @@ export function diffPartialState(
 
     // Skip if the field hasn't appeared yet
     if (nextVal === undefined || nextVal === null) continue;
+    // `{ operator, value }` streams in piece by piece and a half of it is not
+    // a filter: it is applied once, validated, when the response is complete.
+    if (typeof nextVal === "object" && !Array.isArray(nextVal)) continue;
 
     const filterType = config.filter.type;
 

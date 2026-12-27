@@ -121,6 +121,20 @@ describe("listOrders", () => {
     }
   });
 
+  it("sorts by every entry of a list, and declares that it does", () => {
+    expect(manifest.capabilities.multiSort).toBe(true);
+    const keys = listOrders({
+      sort: "quantity.desc,price.asc",
+      size: "100",
+    }).data.map((row) => [row.quantity, row.price] as [number, number]);
+    expect(keys).toEqual([...keys].sort((a, b) => b[0] - a[0] || a[1] - b[1]));
+    // Not already in that order by the first entry alone.
+    const alone = listOrders({ sort: "quantity.desc", size: "100" }).data.map(
+      (row) => [row.quantity, row.price],
+    );
+    expect(alone).not.toEqual(keys);
+  });
+
   it("sorts", () => {
     const prices = listOrders({ sort: "price.desc", size: "100" }).data.map(
       (row) => row.price as number,

@@ -79,3 +79,25 @@ describe("deserializeFilters", () => {
     expect(result).toEqual({});
   });
 });
+
+describe("deserializeFilters — operator values", () => {
+  it("keeps the operator and deserializes the value under it", () => {
+    const schema = {
+      level: field.withOperators(field.array(field.string()), ["not"]),
+      host: field.withOperators(field.string(), ["not", "is", "isNot"]),
+    };
+    expect(
+      deserializeFilters(schema, {
+        level: { operator: "not", value: ["error"] },
+        host: { operator: "is", value: "api" },
+      }),
+    ).toEqual({
+      level: { operator: "not", value: ["error"] },
+      host: { operator: "is", value: "api" },
+    });
+    // plain values pass through as before
+    expect(
+      deserializeFilters(schema, { level: ["error"], host: "api" }),
+    ).toEqual({ level: ["error"], host: "api" });
+  });
+});

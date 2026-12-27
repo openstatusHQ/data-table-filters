@@ -3,6 +3,7 @@ import { col } from "@dtf/registry/lib/table-schema/col";
 import { describe, expect, it } from "vitest";
 import type { TinybirdQuery } from "../client";
 import { createTinybirdHandler, timelineChart } from "../handler";
+import type { TinybirdSortDescriptor, TinybirdSortList } from "../index";
 import { sqlConst } from "../sql";
 
 const schema = {
@@ -155,6 +156,37 @@ describe("createTinybirdHandler queries", () => {
       // The sort flips with the cursor: read backwards, then reversed.
       /ORDER BY `ts` ASC, `latency` ASC, `id` ASC LIMIT 6$/,
     );
+  });
+
+  it("orders by every sort of a list, in order, each flipped for prev", async () => {
+    const run = async (search: Record<string, unknown>) => {
+      const { query, seen } = fakeQuery();
+      const handler = createTinybirdHandler({
+        query,
+        datasource: "logs",
+        filters,
+        columnMapping: mapping,
+        cursorColumn: "date",
+        tiebreakColumn: "id",
+      });
+      await handler.execute({ cursor: 10, size: 5, ...search });
+      return seen.find((sql) => sql.includes("AS __dtf_0"))!;
+    };
+    // typed as the package exports them: both shapes of `search.sort`
+    const sort: TinybirdSortList = [
+      { id: "latency", desc: true },
+      { id: "nope", desc: true },
+      { id: "level", desc: false },
+    ];
+    expect(await run({ sort })).toMatch(
+      /ORDER BY `ts` DESC, `latency` DESC, `lvl` ASC, `id` DESC LIMIT 6$/,
+    );
+    expect(await run({ sort, direction: "prev" })).toMatch(
+      /ORDER BY `ts` ASC, `latency` ASC, `lvl` DESC, `id` ASC LIMIT 6$/,
+    );
+    // A list of one is the single sort.
+    const single: TinybirdSortDescriptor = { id: "latency", desc: true };
+    expect(await run({ sort: [single] })).toBe(await run({ sort: single }));
   });
 
   it("ignores a sort on an unmapped key and a size that is not a positive integer", async () => {

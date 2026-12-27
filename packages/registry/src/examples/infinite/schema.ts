@@ -14,6 +14,7 @@ const DIRECTIONS = ["prev", "next"] as const;
  * the sort, the selected row, and the cursor pagination.
  */
 export const filterSchema = generateFilterSchema(tableSchema.definition, {
+  // One column. For several (`?sort=latency.desc,level.asc`), `field.multiSort()`.
   sort: field.sort(),
   uuid: field.string(),
   size: field.number().default(40),

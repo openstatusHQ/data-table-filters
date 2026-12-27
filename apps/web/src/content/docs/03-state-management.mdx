@@ -64,6 +64,9 @@ field.stringLiteral(["a", "b", "c"])        // 'a' | 'b' | 'c' | null
 // Sorting
 field.sort()                                // { id: string; desc: boolean } | null
                                             // Serialized as "columnId.asc" / "columnId.desc"
+field.multiSort()                           // { id: string; desc: boolean }[]
+                                            // "latency.desc,date.asc": only against an API
+                                            // that orders by every entry
 
 // Arrays
 field.array(field.string())                 // string[]

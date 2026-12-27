@@ -2,6 +2,7 @@ import { col } from "@dtf/registry/lib/table-schema/col";
 import { createTableSchema } from "@dtf/registry/lib/table-schema/index";
 import {
   createTableManifest,
+  TABLE_MANIFEST_VERSION,
   type TableCapabilities,
 } from "@dtf/registry/lib/table-schema/manifest";
 import SuperJSON from "superjson";
@@ -372,6 +373,85 @@ describe("createTableMCPHandlerFromManifest", () => {
       expect(dataCall(fetchMock, 1).searchParams.get("cursor")).toBe("42");
     });
 
+    describe("multi-column sort", () => {
+      const multi = () =>
+        setup({
+          manifest: createTableManifest({
+            schema: tableSchema,
+            primaryKey: "id",
+            capabilities: { ...FULL, multiSort: true },
+            defaults: { sort: { id: "date", desc: true } },
+          }),
+        });
+      const sort = [
+        { id: "latency", desc: true },
+        { id: "date", desc: false },
+      ];
+
+      it("takes a list of sorts when the endpoint declares multiSort", async () => {
+        const { handler, fetchMock } = multi();
+        const tools = await listTools(handler);
+        const props = tools[0].inputSchema.properties.filters.properties;
+        const [one, list] = props.sort.anyOf;
+        expect(one.properties.id.enum).toEqual(["latency", "date"]);
+        expect(list).toMatchObject({ type: "array", minItems: 1 });
+        expect(list.items.properties.id.enum).toEqual(["latency", "date"]);
+        expect(props.sort.description).toMatch(/or a list of them/);
+
+        await query(handler, { filters: { sort } });
+        expect(dataCall(fetchMock, 0).searchParams.get("sort")).toBe(
+          "latency.desc,date.asc",
+        );
+        // One sort is the single form, and the default is filled as one.
+        await query(handler, { filters: { sort: [sort[0]] } });
+        expect(dataCall(fetchMock, 1).searchParams.get("sort")).toBe(
+          "latency.desc",
+        );
+        await query(handler, {});
+        expect(dataCall(fetchMock, 2).searchParams.get("sort")).toBe(
+          "date.desc",
+        );
+      });
+
+      // What a caller sent before the endpoint declared `multiSort`.
+      it("still takes one sort that is not in a list", async () => {
+        const { handler, fetchMock } = multi();
+        const { body } = await query(handler, { filters: { sort: sort[0] } });
+        expect(body.result.isError).toBeUndefined();
+        expect(dataCall(fetchMock, 0).searchParams.get("sort")).toBe(
+          "latency.desc",
+        );
+      });
+
+      it("rejects an empty list", async () => {
+        const { handler, fetchMock } = multi();
+        const { body } = await query(handler, { filters: { sort: [] } });
+        expect(body.error ?? body.result.isError).toBeTruthy();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+
+      it("rejects a list entry on a column that is not sortable", async () => {
+        const { handler, fetchMock } = multi();
+        const { body } = await query(handler, {
+          filters: { sort: [sort[0], { id: "host", desc: false }] },
+        });
+        expect(body.error ?? body.result.isError).toBeTruthy();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+
+      // An endpoint that reads one sort is never sent a list.
+      it("rejects a list when the endpoint does not declare multiSort", async () => {
+        const { handler, fetchMock } = setup();
+        const tools = await listTools(handler);
+        expect(
+          tools[0].inputSchema.properties.filters.properties.sort.type,
+        ).toBe("object");
+        const { body } = await query(handler, { filters: { sort } });
+        expect(body.error ?? body.result.isError).toBeTruthy();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it("applies the manifest's default sort and size when the call omits them", async () => {
       const manifest = createTableManifest({
         schema: tableSchema,
@@ -497,6 +577,63 @@ describe("createTableMCPHandlerFromManifest", () => {
       expect(Object.keys(output.facets)).toEqual(["level", "host"]);
     });
 
+    it("cuts a facet to its most frequent values", async () => {
+      const rows = Array.from({ length: 30 }, (_, index) => ({
+        value: `h${index}`,
+        total: index === 4 ? 7 : 1,
+      }));
+      const { handler } = setup({
+        list: {
+          ...listBody,
+          meta: { ...listBody.meta, facets: { host: { rows, total: 36 } } },
+        },
+      });
+      const { body } = await query(handler, {
+        format: "metadata",
+        facetLimit: 2,
+      });
+      const { facets } = JSON.parse(body.result.content[0].text);
+      expect(facets.host.rows).toEqual([
+        { value: "h4", total: 7 },
+        { value: "h0", total: 1 },
+      ]);
+      expect(facets.host).toMatchObject({ distinct: 30, truncated: true });
+    });
+
+    it("returns only the columns a call names", async () => {
+      const { handler } = setup();
+      const { body } = await query(handler, { columns: ["id", "level"] });
+      expect(JSON.parse(body.result.content[0].text).rows).toEqual([
+        { id: "a", level: "error" },
+        { id: "b", level: "info" },
+      ]);
+    });
+
+    it("lists the table's columns and refuses any other", async () => {
+      const { handler, fetchMock } = setup();
+      const [tool] = await listTools(handler);
+      const { columns } = tool.inputSchema.properties;
+      expect(columns.items.enum).toContain("level");
+      fetchMock.mockClear();
+      const { text } = await query(handler, { columns: ["lvl"] });
+      expect(text).toContain("Columns: ");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("answers a sort on an unsortable column with the sortable ones", async () => {
+      const { handler } = setup();
+      const { text } = await query(handler, {
+        filters: { sort: { id: "level", desc: true } },
+      });
+      expect(text).toContain("Sortable columns: ");
+    });
+
+    it("offers no facetLimit without facets", async () => {
+      const { handler } = setup({ manifest: manifestWith({}) });
+      const [tool] = await listTools(handler);
+      expect(tool.inputSchema.properties.facetLimit).toBeUndefined();
+    });
+
     it("reports a response that breaks the list contract", async () => {
       const { handler } = setup({ list: { rows: [] } });
       const { body } = await query(handler, {});
@@ -541,6 +678,74 @@ describe("createTableMCPHandlerFromManifest", () => {
   });
 
   describe("capability gating", () => {
+    it("takes no filter operator unless the endpoint declares it", async () => {
+      const { handler, fetchMock } = setup();
+      const [tool] = await listTools(handler);
+      expect(JSON.stringify(tool.inputSchema)).not.toContain('"operator"');
+
+      const { body } = await query(handler, {
+        filters: { level: { operator: "not", value: ["error"] } },
+      });
+      expect(body.error ?? body.result.isError).toBeTruthy();
+      expect(
+        fetchMock.mock.calls.filter(
+          ([input]) => !String(input).startsWith(MANIFEST_URL),
+        ),
+      ).toEqual([]);
+    });
+
+    it("sends declared filter operators as prefixes on the wire", async () => {
+      const { handler, fetchMock } = setup({
+        manifest: manifestWith({
+          ...FULL,
+          filterOperators: ["not", "is", "isNot", "gt", "gte", "lt", "lte"],
+        }),
+      });
+      const [tool] = await listTools(handler);
+      expect(JSON.stringify(tool.inputSchema.properties.filters)).toContain(
+        '"operator"',
+      );
+
+      const { body } = await query(handler, {
+        filters: {
+          level: { operator: "not", value: ["error", "warn"] },
+          host: { operator: "is", value: "api.example.com" },
+          latency: { operator: "gte", value: [500] },
+          status: [200, 404],
+        },
+      });
+      expect(body.result.isError).toBeUndefined();
+      expect(Object.fromEntries(dataCall(fetchMock).searchParams)).toEqual({
+        level: "!error,warn",
+        host: "=api.example.com",
+        latency: ">=500",
+        status: "200,404",
+      });
+    });
+
+    it("takes one bare number under a comparison on a slider", async () => {
+      const { handler, fetchMock } = setup({
+        manifest: manifestWith({ ...FULL, filterOperators: ["gte", "lt"] }),
+      });
+      const [tool] = await listTools(handler);
+      expect(
+        tool.inputSchema.properties.filters.properties.latency.description,
+      ).toContain("one number under gte, lt");
+
+      const { body } = await query(handler, {
+        filters: { latency: { operator: "gte", value: 500 } },
+      });
+      expect(body.result.isError).toBeUndefined();
+      expect(dataCall(fetchMock).searchParams.get("latency")).toBe(">=500");
+
+      // A range under a comparison is refused before anything is fetched.
+      const range = await query(handler, {
+        filters: { latency: { operator: "lt", value: [100, 500] } },
+      });
+      expect(range.body.error ?? range.body.result.isError).toBeTruthy();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
     it("offers no metadata format when the endpoint cannot facet", async () => {
       const { handler } = setup({ manifest: manifestWith({}) });
       const [tool] = await listTools(handler);
@@ -926,8 +1131,14 @@ describe("createTableMCPHandlerFromManifest", () => {
         name: "table_manifest",
         arguments: {},
       });
+      // As the server read it: the parser stamps the version it implements.
       expect(body.result.structuredContent.manifest).toEqual(
-        JSON.parse(JSON.stringify(manifestWith(FULL))),
+        JSON.parse(
+          JSON.stringify({
+            ...manifestWith(FULL),
+            version: TABLE_MANIFEST_VERSION,
+          }),
+        ),
       );
     });
 
