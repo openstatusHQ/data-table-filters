@@ -46,7 +46,7 @@ import type {
   Table as TTable,
 } from "@tanstack/react-table";
 import { flexRender, Subscribe, useTable } from "@tanstack/react-table";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import { LoaderCircle } from "lucide-react";
 import * as React from "react";
 import {
@@ -54,6 +54,7 @@ import {
   columnSizeStyle,
   getVirtualRowEstimate,
   getVirtualSpacerHeights,
+  measureVirtualRow,
 } from "./utils";
 
 // TODO: add a possible chartGroupBy
@@ -125,11 +126,16 @@ export interface DataTableInfiniteProps<TData extends RowData> {
    *
    * When on, only the rows in (and near) the scroll viewport are mounted;
    * spacer rows stand in for the rest so the scroll height, the sticky
-   * header, column sizing and the "Load More" footer keep their places.
-   * Selection and detail state live in the table and the store, not in the
-   * row elements, so unmounted rows keep theirs. A `renderLiveRow` marker
-   * only mounts while its row is inside the window. Rows are measured after
-   * mount, so `virtualRowHeight` only has to be a close estimate.
+   * header and the "Load More" footer keep their places. Selection and detail
+   * state live in the table and the store, not in the row elements, so
+   * unmounted rows keep theirs, and the table scrolls to the selected row so
+   * it stays mounted. A `renderLiveRow` marker only mounts while its row is
+   * inside the window. Rows are measured after mount, so `virtualRowHeight`
+   * only has to be a close estimate.
+   *
+   * Give every column an explicit `size`: a column without one takes its
+   * width from the cells that happen to be mounted, so it can change width as
+   * the window moves.
    */
   virtualizeRows?: boolean;
   /** Estimated row height in px for virtualization. Defaults to 37. */
@@ -318,30 +324,22 @@ export function DataTableInfinite<TData extends RowData>({
     setScrollMargin((previous) => (previous === height ? previous : height));
   }, [virtualizeRows, columnVisibility, columnOrder]);
 
-  const rowVirtualizer = useVirtualizer({
-    count: virtualizeRows ? rows.length : 0,
-    // The scroll container is the wrapper `Table` renders around the
-    // `<table>` element `tableRef` points at. Returning null while
-    // virtualization is off keeps the default path free of scroll listeners.
-    getScrollElement: () =>
-      virtualizeRows ? (tableRef.current?.parentElement ?? null) : null,
-    estimateSize: () => getVirtualRowEstimate(virtualRowHeight),
-    overscan: Number.isFinite(virtualOverscan)
-      ? Math.max(0, Math.floor(virtualOverscan))
-      : 8,
+  const {
+    virtualItems,
+    totalSize: virtualTotalSize,
+    measureElement,
+    scrollToIndex,
+  } = useRowWindow({
+    rows,
+    enabled: virtualizeRows,
+    tableRef,
+    rowHeight: virtualRowHeight,
+    overscan: virtualOverscan,
     scrollMargin,
-    // Keyed by row id so a measured height follows its row when live mode
-    // prepends a page and every index shifts.
-    getItemKey: (index) => rows[index]?.id ?? index,
-    // A plausible first viewport, so the first paint mounts a screenful of
-    // rows instead of only the overscan rows before the container is measured.
-    initialRect: { width: 0, height: 640 },
   });
-
-  const virtualItems = virtualizeRows ? rowVirtualizer.getVirtualItems() : [];
   const spacerHeights = getVirtualSpacerHeights({
     virtualItems,
-    totalSize: rowVirtualizer.getTotalSize(),
+    totalSize: virtualTotalSize,
     scrollMargin,
   });
   // The rows actually mounted: the virtual window when virtualizing, every
@@ -571,25 +569,31 @@ export function DataTableInfinite<TData extends RowData>({
                         position="top"
                       />
                     ) : null}
-                    {renderedRows.map(({ row, index }) => (
-                      // REMINDER: if we want to add arrow navigation https://github.com/TanStack/table/discussions/2752#discussioncomment-192558
-                      <React.Fragment key={row.id}>
-                        {renderLiveRow?.({ row })}
-                        <MemoizedRow
-                          row={row}
-                          selected={row.getIsSelected()}
-                          isMultiSelect={hasSelectColumn}
-                          onRowClick={onRowClick}
-                          getRowClassName={getRowClassName}
-                          virtualIndex={virtualizeRows ? index : undefined}
-                          measureElement={
-                            virtualizeRows
-                              ? rowVirtualizer.measureElement
-                              : undefined
-                          }
-                        />
-                      </React.Fragment>
-                    ))}
+                    {renderedRows.map(({ row, index }) => {
+                      const liveRow = renderLiveRow?.({ row });
+                      return (
+                        // REMINDER: if we want to add arrow navigation https://github.com/TanStack/table/discussions/2752#discussioncomment-192558
+                        <React.Fragment key={row.id}>
+                          {liveRow}
+                          <MemoizedRow
+                            row={row}
+                            selected={row.getIsSelected()}
+                            isMultiSelect={hasSelectColumn}
+                            onRowClick={onRowClick}
+                            getRowClassName={getRowClassName}
+                            virtualIndex={virtualizeRows ? index : undefined}
+                            measureElement={
+                              virtualizeRows ? measureElement : undefined
+                            }
+                            hasLiveRow={
+                              virtualizeRows
+                                ? liveRow != null && liveRow !== false
+                                : undefined
+                            }
+                          />
+                        </React.Fragment>
+                      );
+                    })}
                     {virtualizeRows && spacerHeights.bottom > 0 ? (
                       <VirtualSpacerRow
                         height={spacerHeights.bottom}
@@ -644,10 +648,135 @@ export function DataTableInfinite<TData extends RowData>({
           </div>
         </div>
       </div>
+      {virtualizeRows ? (
+        <VirtualSelectionScroll
+          rows={rows}
+          isMultiSelect={hasSelectColumn}
+          rowSelection={rowSelection}
+          scrollToIndex={scrollToIndex}
+        />
+      ) : null}
       {sheetSlot}
       {floatingBarSlot}
     </DataTableProvider>
   );
+}
+
+const NO_VIRTUAL_ITEMS: VirtualItem[] = [];
+
+/**
+ * The row virtualizer, behind plain values.
+ *
+ * REMINDER: "use no memo" is deliberate, and it is why this is its own hook.
+ * `useVirtualizer` returns one stable instance whose methods read mutable
+ * state, so a compiled caller caches `getVirtualItems()` and `getTotalSize()`
+ * on that identity and the window never moves. Opted out here, the hook
+ * re-reads them on every render and hands its caller values that change when
+ * the window does, whether or not the React Compiler compiles that caller.
+ */
+function useRowWindow<TData extends RowData>({
+  rows,
+  enabled,
+  tableRef,
+  rowHeight,
+  overscan,
+  scrollMargin,
+}: {
+  rows: Row<DataTableFeatures, TData>[];
+  enabled: boolean;
+  tableRef: React.RefObject<HTMLTableElement | null>;
+  rowHeight?: number;
+  overscan: number;
+  scrollMargin: number;
+}) {
+  "use no memo";
+
+  // Keyed by row id so a measured height follows its row when live mode
+  // prepends a page and every index shifts. Memoized by hand (no compiler
+  // here): the virtualizer rebuilds the measurement of every loaded row
+  // whenever this function's identity changes.
+  const getItemKey = React.useCallback(
+    (index: number) => rows[index]?.id ?? index,
+    [rows],
+  );
+
+  const virtualizer = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
+    count: enabled ? rows.length : 0,
+    // The scroll container is the wrapper `Table` renders around the
+    // `<table>` element `tableRef` points at. Returning null while
+    // virtualization is off keeps the default path free of scroll listeners.
+    getScrollElement: () =>
+      enabled
+        ? ((tableRef.current?.parentElement as HTMLDivElement | null) ?? null)
+        : null,
+    estimateSize: () => getVirtualRowEstimate(rowHeight),
+    // Includes a live marker in front of the row, see `measureVirtualRow`.
+    measureElement: measureVirtualRow,
+    overscan: Number.isFinite(overscan) ? Math.max(0, Math.floor(overscan)) : 8,
+    scrollMargin,
+    // Keeps `scrollToIndex` from parking a row under the sticky header.
+    scrollPaddingStart: scrollMargin,
+    getItemKey,
+    // A plausible first viewport, so the first paint mounts a screenful of
+    // rows instead of only the overscan rows before the container is measured.
+    initialRect: { width: 0, height: 640 },
+  });
+
+  return {
+    virtualItems: enabled ? virtualizer.getVirtualItems() : NO_VIRTUAL_ITEMS,
+    totalSize: virtualizer.getTotalSize(),
+    measureElement: virtualizer.measureElement,
+    scrollToIndex: virtualizer.scrollToIndex,
+  };
+}
+
+/**
+ * Scrolls the virtualized table to the selected row whenever the selection
+ * changes, so that row is mounted.
+ *
+ * The detail sheet moves the selection with the arrow keys without touching
+ * the table, and on close it hands focus back with `getElementById`. A row
+ * outside the window is not in the document, so focus was dropped instead.
+ *
+ * REMINDER: a component of its own, rendering nothing, because the detail row
+ * id must not be read in `DataTableInfinite` (see the reminder on
+ * `onRowClick`).
+ */
+function VirtualSelectionScroll<TData extends RowData>({
+  rows,
+  isMultiSelect,
+  rowSelection,
+  scrollToIndex,
+}: {
+  rows: Row<DataTableFeatures, TData>[];
+  isMultiSelect: boolean;
+  rowSelection: RowSelectionState;
+  scrollToIndex: (index: number) => void;
+}) {
+  // Multi-select opens the sheet from `uuid`; single-select from the one
+  // selected row.
+  const detailId = useFilterState((s) =>
+    isMultiSelect && typeof s.uuid === "string" ? s.uuid : null,
+  );
+  const selectedId = isMultiSelect
+    ? detailId
+    : (Object.keys(rowSelection).find((id) => rowSelection[id]) ?? null);
+
+  // The latest rows without making them a reason to scroll: a new page must
+  // not pull the table back to the selection.
+  const rowsRef = React.useRef(rows);
+  React.useEffect(() => {
+    rowsRef.current = rows;
+  });
+
+  React.useEffect(() => {
+    if (!selectedId) return;
+    const index = rowsRef.current.findIndex((row) => row.id === selectedId);
+    // "auto" (the default) leaves the table alone when the row is in view.
+    if (index !== -1) scrollToIndex(index);
+  }, [selectedId, scrollToIndex]);
+
+  return null;
 }
 
 /**
@@ -720,6 +849,7 @@ function Row<TData extends RowData>({
   getRowClassName,
   virtualIndex,
   measureElement,
+  hasLiveRow,
 }: {
   row: Row<DataTableFeatures, TData>;
   // REMINDER: row.getIsSelected(); - just for memoization
@@ -748,6 +878,13 @@ function Row<TData extends RowData>({
   virtualIndex?: number;
   /** The virtualizer's measuring ref, only set while virtualizing. */
   measureElement?: (node: HTMLTableRowElement | null) => void;
+  /**
+   * Whether a `renderLiveRow` marker sits in front of this row, only set while
+   * virtualizing. The marker's height counts towards this row's measured
+   * height, and a sibling appearing or leaving does not resize the row, so
+   * nothing else would trigger the re-measure.
+   */
+  hasLiveRow?: boolean;
 }) {
   /**
    * REMINDER: selects a boolean, not the uuid itself, so `useSyncExternalStore`
@@ -762,9 +899,22 @@ function Row<TData extends RowData>({
     onRowClick(row, isDetail);
   }, [onRowClick, row, isDetail]);
 
+  const rowRef = React.useRef<HTMLTableRowElement | null>(null);
+  const setRowRef = React.useCallback(
+    (node: HTMLTableRowElement | null) => {
+      rowRef.current = node;
+      measureElement?.(node);
+    },
+    [measureElement],
+  );
+  React.useLayoutEffect(() => {
+    if (hasLiveRow === undefined || !rowRef.current) return;
+    measureElement?.(rowRef.current);
+  }, [hasLiveRow, measureElement]);
+
   return (
     <TableRow
-      ref={measureElement}
+      ref={measureElement ? setRowRef : undefined}
       id={row.id}
       tabIndex={0}
       data-index={virtualIndex}
@@ -878,5 +1028,6 @@ const MemoizedRow = React.memo(
     // `data-index` and `aria-rowindex` follow it. Both are undefined (and
     // therefore equal) while virtualization is off.
     prev.virtualIndex === next.virtualIndex &&
-    prev.measureElement === next.measureElement,
+    prev.measureElement === next.measureElement &&
+    prev.hasLiveRow === next.hasLiveRow,
 ) as typeof Row;

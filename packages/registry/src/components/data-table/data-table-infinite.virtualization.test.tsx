@@ -5,7 +5,7 @@ import { useMemoryAdapter } from "@dtf/registry/lib/store/adapters/memory";
 import { DataTableStoreProvider } from "@dtf/registry/lib/store/provider/DataTableStoreProvider";
 import { createSchema, field } from "@dtf/registry/lib/store/schema";
 import type { DataTableFeatures } from "@dtf/registry/lib/table/features";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,8 +52,20 @@ let root: Root;
 let originalRect: typeof HTMLElement.prototype.getBoundingClientRect;
 let originalResizeObserver: typeof globalThis.ResizeObserver;
 let originalMatchMedia: typeof window.matchMedia;
+let originalScrollTo: typeof HTMLElement.prototype.scrollTo;
 
-function Harness({ virtualizeRows }: { virtualizeRows?: boolean }) {
+type HarnessProps = {
+  virtualizeRows?: boolean;
+  defaultRowSelection?: RowSelectionState;
+  /** Id of the row that gets a live marker `<tr>` in front of it. */
+  liveRowId?: string;
+};
+
+function Harness({
+  virtualizeRows,
+  defaultRowSelection,
+  liveRowId,
+}: HarnessProps) {
   const adapter = useMemoryAdapter(schema.definition, { id: "virtual-test" });
   return (
     <DataTableStoreProvider adapter={adapter}>
@@ -67,14 +79,36 @@ function Harness({ virtualizeRows }: { virtualizeRows?: boolean }) {
         hasNextPage={true}
         fetchNextPage={() => Promise.resolve()}
         virtualizeRows={virtualizeRows}
+        defaultRowSelection={defaultRowSelection}
+        renderLiveRow={(props) =>
+          liveRowId && props?.row.id === liveRowId ? (
+            <tr data-live-marker="">
+              <td colSpan={2}>Live</td>
+            </tr>
+          ) : null
+        }
         tableId="virtual-test"
       />
     </DataTableStoreProvider>
   );
 }
 
-function mount(virtualizeRows?: boolean) {
-  act(() => root.render(<Harness virtualizeRows={virtualizeRows} />));
+function mount(virtualizeRows?: boolean, props?: HarnessProps) {
+  act(() =>
+    root.render(<Harness virtualizeRows={virtualizeRows} {...props} />),
+  );
+}
+
+async function scrollTo(top: number) {
+  const scrollContainer = container.querySelector("table")?.parentElement;
+  expect(scrollContainer).toBeTruthy();
+  if (!scrollContainer) return;
+  await act(async () => {
+    scrollContainer.scrollTop = top;
+    scrollContainer.dispatchEvent(new window.Event("scroll"));
+    // The virtualizer may schedule its update on the next frame.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
 }
 
 /** Mounted data rows, identified by the id the table puts on each `<tr>`. */
@@ -131,6 +165,26 @@ beforeEach(() => {
     disconnect() {}
   } as unknown as typeof ResizeObserver;
 
+  // jsdom does not scroll: stand in for it so `scrollToIndex` moves the
+  // container and the virtualizer hears about it. The event is dispatched
+  // later, as a browser does, not from inside the caller's effect.
+  originalScrollTo = HTMLElement.prototype.scrollTo;
+  HTMLElement.prototype.scrollTo = function (
+    this: HTMLElement,
+    options?: ScrollToOptions | number,
+  ) {
+    if (typeof options !== "object" || options.top === undefined) return;
+    this.scrollTop = options.top;
+    setTimeout(() => this.dispatchEvent(new window.Event("scroll")), 0);
+  } as typeof HTMLElement.prototype.scrollTo;
+
+  // The virtualizer clamps a scroll target to the container's scroll height,
+  // which jsdom reports as 0: header, rows and the Load More footer.
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+    configurable: true,
+    get: () => 41 + ROW_COUNT * 37 + 53,
+  });
+
   originalMatchMedia = window.matchMedia;
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
     matches: false,
@@ -150,6 +204,9 @@ afterEach(() => {
   HTMLElement.prototype.getBoundingClientRect = originalRect;
   globalThis.ResizeObserver = originalResizeObserver;
   window.matchMedia = originalMatchMedia;
+  HTMLElement.prototype.scrollTo = originalScrollTo;
+  // Drops the override, leaving the one jsdom defines on `Element`.
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
 });
 
 describe("DataTableInfinite row virtualization", () => {
@@ -222,21 +279,52 @@ describe("DataTableInfinite row virtualization", () => {
     mount(true);
     expect(container.querySelector("#row-0")).not.toBeNull();
 
-    const scrollContainer = container.querySelector("table")?.parentElement;
-    expect(scrollContainer).toBeTruthy();
-    if (!scrollContainer) return;
-
-    await act(async () => {
-      scrollContainer.scrollTop = 37 * 120;
-      scrollContainer.dispatchEvent(new window.Event("scroll"));
-      // The virtualizer may schedule its update on the next frame.
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    await scrollTo(37 * 120);
 
     expect(container.querySelector("#row-0")).toBeNull();
     expect(container.querySelector("#row-120")).not.toBeNull();
     const top = spacer("top");
     expect(top).not.toBeNull();
     expect(Number.parseFloat(top?.style.height ?? "0")).toBeGreaterThan(0);
+  });
+
+  it("keeps the scroll height of the full row set below the window", () => {
+    mount(true);
+
+    // Regression: the bottom spacer was short by the header height, so the
+    // scroll height jumped when the last row entered the window.
+    const mounted = mountedRows().length;
+    expect(Number.parseFloat(spacer("bottom")?.style.height ?? "0")).toBe(
+      (ROW_COUNT - mounted) * 37,
+    );
+  });
+
+  it("scrolls to the selected row so it is mounted", async () => {
+    // Regression: the detail sheet hands focus back with `getElementById`,
+    // which finds nothing for a selected row outside the window.
+    mount(true, { defaultRowSelection: { "row-150": true } });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    const selected = container.querySelector<HTMLElement>("#row-150");
+    expect(selected).not.toBeNull();
+    expect(selected?.dataset.state).toBe("selected");
+    expect(container.querySelector("#row-0")).toBeNull();
+  });
+
+  it("counts a live marker towards the height of the row it precedes", async () => {
+    mount(true, { liveRowId: "row-5" });
+    expect(container.querySelector("[data-live-marker]")).not.toBeNull();
+
+    await scrollTo(37 * 120);
+
+    // Regression: the marker was not part of any measurement, so the content
+    // above the window shrank by its height once its row was unmounted.
+    expect(container.querySelector("[data-live-marker]")).toBeNull();
+    const firstIndex = Number(mountedRows()[0]?.dataset.index);
+    expect(Number.parseFloat(spacer("top")?.style.height ?? "0")).toBe(
+      (firstIndex + 1) * 37,
+    );
   });
 });

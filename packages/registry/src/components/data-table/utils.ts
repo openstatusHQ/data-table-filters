@@ -163,8 +163,9 @@ export function getVirtualRowEstimate(virtualRowHeight?: number): number {
  *
  * `scrollMargin` is the sticky header: the virtualizer offsets every item by
  * it, but the header already occupies that space in the table flow, so the top
- * spacer must not count it twice. `totalSize` includes the margin too, which
- * is why the bottom spacer is simply what is left after the last item.
+ * spacer must not count it twice. `totalSize` is the virtualizer's
+ * `getTotalSize()`, which leaves the margin out while every item's `end`
+ * includes it, so the bottom spacer adds the margin back before subtracting.
  */
 export function getVirtualSpacerHeights({
   virtualItems,
@@ -180,6 +181,37 @@ export function getVirtualSpacerHeights({
   if (!first || !last) return { top: 0, bottom: 0 };
   return {
     top: Math.max(0, first.start - scrollMargin),
-    bottom: Math.max(0, totalSize - last.end),
+    bottom: Math.max(0, totalSize + scrollMargin - last.end),
   };
+}
+
+/** The parts of a DOM element `measureVirtualRow` reads. */
+type MeasurableRow = {
+  getBoundingClientRect(): { height: number };
+  hasAttribute(name: string): boolean;
+  previousElementSibling: MeasurableRow | null;
+};
+
+/**
+ * Height the virtualizer records for a mounted data row.
+ *
+ * A `renderLiveRow` marker is an extra `<tr>` in front of its row that the
+ * virtualizer knows nothing about. Its height is folded into the row it
+ * belongs to, so the spacers stay right while the marker is mounted and the
+ * scroll height does not change when its row leaves the window. Every sibling
+ * between the row and the previous data row (`data-index`) or the top spacer
+ * (`data-virtual-spacer`) counts as part of the row.
+ */
+export function measureVirtualRow(element: MeasurableRow): number {
+  let height = element.getBoundingClientRect().height;
+  let previous = element.previousElementSibling;
+  while (
+    previous &&
+    !previous.hasAttribute("data-index") &&
+    !previous.hasAttribute("data-virtual-spacer")
+  ) {
+    height += previous.getBoundingClientRect().height;
+    previous = previous.previousElementSibling;
+  }
+  return height;
 }

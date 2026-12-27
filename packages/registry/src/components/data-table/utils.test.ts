@@ -13,6 +13,7 @@ import {
   deserialize,
   getVirtualRowEstimate,
   getVirtualSpacerHeights,
+  measureVirtualRow,
   serializeColumnFilters,
 } from "./utils";
 
@@ -411,10 +412,27 @@ describe("getVirtualSpacerHeights", () => {
     expect(
       getVirtualSpacerHeights({
         virtualItems: [{ start: 41 + 40 * 37, end: 41 + 41 * 37 }],
-        totalSize: 41 + 100 * 37,
+        // `getTotalSize()` leaves the scroll margin out.
+        totalSize: 100 * 37,
         scrollMargin: 41,
       }),
     ).toEqual({ top: 40 * 37, bottom: 59 * 37 });
+  });
+
+  it("keeps the full height below the window with a scroll margin", () => {
+    // Regression: the bottom spacer was short by the header height until the
+    // last row entered the window. 100 rows of 37px under a 41px header,
+    // window ending at row 59.
+    expect(
+      getVirtualSpacerHeights({
+        virtualItems: [
+          { start: 41 + 40 * 37, end: 41 + 41 * 37 },
+          { start: 41 + 59 * 37, end: 41 + 60 * 37 },
+        ],
+        totalSize: 100 * 37,
+        scrollMargin: 41,
+      }).bottom,
+    ).toBe(40 * 37);
   });
 
   it("is zero at both ends when the window covers every row", () => {
@@ -438,10 +456,46 @@ describe("getVirtualSpacerHeights", () => {
   it("never goes negative when measurements shrink the total", () => {
     expect(
       getVirtualSpacerHeights({
-        virtualItems: [{ start: 10, end: 400 }],
+        virtualItems: [{ start: 10, end: 450 }],
         totalSize: 370,
         scrollMargin: 41,
       }),
     ).toEqual({ top: 0, bottom: 0 });
+  });
+});
+
+describe("measureVirtualRow", () => {
+  type Fake = Parameters<typeof measureVirtualRow>[0];
+  const element = (
+    height: number,
+    attributes: string[] = [],
+    previousElementSibling: Fake | null = null,
+  ): Fake => ({
+    getBoundingClientRect: () => ({ height }),
+    hasAttribute: (name) => attributes.includes(name),
+    previousElementSibling,
+  });
+
+  it("is the row's own height when a data row or nothing precedes it", () => {
+    expect(measureVirtualRow(element(37, ["data-index"]))).toBe(37);
+    expect(
+      measureVirtualRow(
+        element(37, ["data-index"], element(50, ["data-index"])),
+      ),
+    ).toBe(37);
+  });
+
+  it("does not count the top spacer", () => {
+    expect(
+      measureVirtualRow(
+        element(37, ["data-index"], element(1480, ["data-virtual-spacer"])),
+      ),
+    ).toBe(37);
+  });
+
+  it("folds a live marker in front of the row into its height", () => {
+    const previousRow = element(37, ["data-index"]);
+    const marker = element(38, [], previousRow);
+    expect(measureVirtualRow(element(37, ["data-index"], marker))).toBe(75);
   });
 });
