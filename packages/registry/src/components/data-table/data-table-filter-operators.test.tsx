@@ -462,6 +462,27 @@ describe("DataTableFilterSlider with a comparison", () => {
     },
   );
 
+  // Regression: a slider that was open before the filter was set (typed in
+  // the command, or restored by the browser's back button) kept the full
+  // range on screen.
+  it.each([
+    ["a comparison", { operator: "gte", value: [900] }, ["900", "5000"]],
+    ["a plain range", [100, 500], ["100", "500"]],
+  ])("shows %s that arrives after it mounted", (_name, value, shown) => {
+    render({}, field);
+    expect(bounds()).toEqual(["0", "5000"]);
+    render({ latency: value }, field);
+    expect(bounds()).toEqual(shown);
+    // And goes with it, without writing the range it showed back.
+    render({}, field);
+    expect(bounds()).toEqual(["0", "5000"]);
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(bounds()).toEqual(["0", "5000"]);
+    expect(setFilterValue).not.toHaveBeenCalled();
+  });
+
   it("says nothing for a plain range", () => {
     render({ latency: [100, 500] }, field);
     expect(groupName()).toBeNull();

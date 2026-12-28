@@ -97,10 +97,17 @@ export function DataTableFilterSlider<TData>({
   }, [debouncedInput]);
 
   useEffect(() => {
-    if (debouncedInput?.length !== 2) {
-    } else if (!filters) {
+    // The filter changed somewhere else (the command, the URL on "back"):
+    // show it. Compared with the debounced input, which is what this slider
+    // last wrote, so its own write coming back does not move a handle that
+    // is still being dragged.
+    //
+    // Regression: nothing happened while the slider was untouched, so an open
+    // one kept showing the full range under `latency:>=900`.
+    if (!filters) {
       setInput(null);
     } else if (
+      debouncedInput?.length !== 2 ||
       debouncedInput[0] !== filters[0] ||
       debouncedInput[1] !== filters[1]
     ) {
