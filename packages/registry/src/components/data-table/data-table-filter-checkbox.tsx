@@ -17,9 +17,9 @@ import {
 } from "@dtf/registry/lib/style";
 import { cn } from "@dtf/registry/lib/utils";
 import { Search } from "lucide-react";
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { DataTableCheckboxFilterField } from "./types";
-import { operatorCaptionClassName, operatorLabel } from "./utils";
+import { operatorLabel } from "./utils";
 
 /**
  * A box whose value is excluded (`level:!error`): a cross on a plain box
@@ -43,7 +43,6 @@ export function DataTableFilterCheckbox<TData>({
 }: DataTableCheckboxFilterField<TData>) {
   const value = _value as string;
   const [inputValue, setInputValue] = useState("");
-  const captionId = useId();
   const { table, columnFilters, isLoading, getFacetedUniqueValues } =
     useDataTable();
   const column = table.getColumn(value);
@@ -109,17 +108,12 @@ export function DataTableFilterCheckbox<TData>({
           />
         </InputGroup>
       ) : null}
-      {operator ? (
-        <p id={captionId} className={operatorCaptionClassName}>
-          {operatorLabel(operator)}
-        </p>
-      ) : null}
       {/* FIXME: due to the added max-h and overflow-y-auto, the hover state and border is laying on top of the scroll bar */}
       <div
-        // Named by the caption, so "checked" is not announced on its own
+        // Named by the operator, so "checked" is not announced on its own
         // for a value the filter leaves out.
         role={operator ? "group" : undefined}
-        aria-labelledby={operator ? captionId : undefined}
+        aria-label={operator ? operatorLabel(operator) : undefined}
         className={cn(
           "max-h-[200px] overflow-y-auto border empty:border-none",
           boxSurfaceClassName,

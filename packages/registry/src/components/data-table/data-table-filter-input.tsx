@@ -12,7 +12,7 @@ import { splitOperator } from "@dtf/registry/lib/delimiters";
 import { Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { DataTableInputFilterField } from "./types";
-import { operatorCaptionClassName, operatorLabel } from "./utils";
+import { operatorLabel } from "./utils";
 
 // A number column's box holds a number once it has been through the URL or
 // the command (`latency:>500`); the box shows it as the text it is typed as.
@@ -61,11 +61,8 @@ export function DataTableFilterInput<TData>({
   return (
     <div className="grid w-full gap-2">
       <Label htmlFor={value} className="text-muted-foreground sr-only px-2">
-        {value}
+        {operator ? `${value} ${operatorLabel(operator)}` : value}
       </Label>
-      {operator ? (
-        <p className={operatorCaptionClassName}>{operatorLabel(operator)}</p>
-      ) : null}
       <InputGroup className="h-9 shadow-none">
         <InputGroupAddon>
           <Search className="mt-0.5 h-4 w-4" />

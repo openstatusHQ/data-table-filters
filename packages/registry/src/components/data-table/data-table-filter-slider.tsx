@@ -16,7 +16,7 @@ import {
 import { isArrayOfNumbers } from "@dtf/registry/lib/is-array";
 import { useEffect, useMemo, useState } from "react";
 import type { DataTableSliderFilterField } from "./types";
-import { operatorCaptionClassName, operatorLabel } from "./utils";
+import { operatorLabel } from "./utils";
 
 function getFilter(filterValue: unknown) {
   return typeof filterValue === "number"
@@ -109,10 +109,13 @@ export function DataTableFilterSlider<TData>({
   }, [filters]);
 
   return (
-    <div className="grid gap-2">
-      {operator ? (
-        <p className={operatorCaptionClassName}>{operatorLabel(operator)}</p>
-      ) : null}
+    <div
+      className="grid gap-2"
+      // The range drawn for a comparison is not the filter: the operator
+      // names the group, so "Min. 500" is read under "is at least".
+      role={operator ? "group" : undefined}
+      aria-label={operator ? operatorLabel(operator) : undefined}
+    >
       <div className="flex items-center gap-4">
         <div className="grid w-full gap-1.5">
           <Label

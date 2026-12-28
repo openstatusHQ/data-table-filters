@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { DataTableFilterCheckbox } from "@dtf/registry/components/data-table/data-table-filter-checkbox";
+import { DataTableFilterOperator } from "@dtf/registry/components/data-table/data-table-filter-controls";
 import { DataTableFilterInput } from "@dtf/registry/components/data-table/data-table-filter-input";
 import { DataTableFilterResetButton } from "@dtf/registry/components/data-table/data-table-filter-reset-button";
 import { DataTableFilterSlider } from "@dtf/registry/components/data-table/data-table-filter-slider";
@@ -8,7 +9,10 @@ import { DataTableContext } from "@dtf/registry/components/data-table/data-table
 import { DataTableSheetRowAction } from "@dtf/registry/components/data-table/data-table-sheet/data-table-sheet-row-action";
 import type { DataTableFilterField } from "@dtf/registry/components/data-table/types";
 import { operatorLabel } from "@dtf/registry/components/data-table/utils";
-import { FILTER_OPERATORS } from "@dtf/registry/lib/delimiters";
+import {
+  FILTER_OPERATORS,
+  OPERATOR_PREFIXES,
+} from "@dtf/registry/lib/delimiters";
 import { act, type ContextType, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,8 +25,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * controls used to assume a plain value, so a negated list rendered as nothing
  * checked and the first click replaced it with a plain filter.
  *
- * Every control says which operator it is under the same way: `operatorLabel`
- * in a caption right above the control.
+ * The operator is shown once, outside the controls: its symbol in a chip
+ * beside the filter's label (`DataTableFilterOperator`). A control only names
+ * itself by the operator's words (`operatorLabel`) for assistive technology,
+ * and draws nothing above itself, so setting an operator moves nothing.
  */
 
 (
@@ -99,10 +105,46 @@ function clickOn(element: Element) {
   });
 }
 
-// The one place an operator is shown: a caption on top of the control.
-function caption() {
-  return container.querySelector(":scope > div > p")?.textContent ?? null;
+// The words a control under an operator is named by.
+function groupName() {
+  return (
+    container.querySelector('[role="group"]')?.getAttribute("aria-label") ??
+    null
+  );
 }
+
+// Regression: the operator was a line above the control that came and went
+// with it, and pushed the control down.
+function lineAboveControl() {
+  return container.querySelector(":scope > div > p");
+}
+
+describe("DataTableFilterOperator", () => {
+  it.each(FILTER_OPERATORS)("shows %s as the command writes it", (operator) => {
+    render(
+      { level: { operator, value: ["error"] } },
+      <DataTableFilterOperator value="level" />,
+    );
+    const chip = container.querySelector('[data-slot="filter-operator"]')!;
+    expect(chip.querySelector('[aria-hidden="true"]')?.textContent).toBe(
+      OPERATOR_PREFIXES[operator],
+    );
+    // In words for assistive technology and on hover.
+    expect(chip.querySelector(".sr-only")?.textContent).toBe(
+      operatorLabel(operator),
+    );
+    expect(chip.getAttribute("title")).toBe(operatorLabel(operator));
+  });
+
+  it.each([
+    ["a plain filter", { level: ["error"] }],
+    ["no filter", {}],
+    ["another column's operator", { host: { operator: "not", value: "api" } }],
+  ])("shows nothing for %s", (_name, filters) => {
+    render(filters, <DataTableFilterOperator value="level" />);
+    expect(container.querySelector('[data-slot="filter-operator"]')).toBeNull();
+  });
+});
 
 describe("operatorLabel", () => {
   it.each([
@@ -139,11 +181,12 @@ describe("DataTableFilterCheckbox with a negated filter", () => {
     expect(checkbox("error").getAttribute("aria-checked")).toBe("true");
     expect(checkbox("warn").getAttribute("aria-checked")).toBe("true");
     expect(checkbox("info").getAttribute("aria-checked")).toBe("false");
-    expect(caption()).toBe("is not");
+    expect(groupName()).toBe("is not");
+    expect(lineAboveControl()).toBeNull();
   });
 
   // Regression: `level:!success` drew a check on Success, the one level the
-  // table did not show. Only the caption said otherwise.
+  // table did not show. Only a caption said otherwise.
   it("crosses out an excluded value instead of checking it", () => {
     render({ level: { operator: "not", value: ["error"] } }, field);
     const excluded = checkbox("error");
@@ -162,21 +205,11 @@ describe("DataTableFilterCheckbox with a negated filter", () => {
     expect(checkbox("warn").className).not.toContain("[&_svg]:hidden");
   });
 
-  it("names the boxes by the caption", () => {
-    render({ level: { operator: "not", value: ["error"] } }, field);
-    const group = container.querySelector('[role="group"]')!;
-    const label = document.getElementById(
-      group.getAttribute("aria-labelledby")!,
-    );
-    expect(label?.textContent).toBe("is not");
-  });
-
   it("says nothing for a plain filter, and checks its values", () => {
     render({ level: ["error"] }, field);
     expect(checkbox("error").getAttribute("aria-checked")).toBe("true");
     expect(checkbox("error").hasAttribute("data-excluded")).toBe(false);
-    expect(container.querySelector('[role="group"]')).toBeNull();
-    expect(caption()).toBeNull();
+    expect(groupName()).toBeNull();
   });
 
   // Regression: `hidden group-hover:block` left no way to reach "only" from
@@ -307,10 +340,14 @@ describe("DataTableFilterInput with an operator", () => {
     });
   }
 
-  it("shows the text under the operator, and the operator above it", () => {
+  const label = () =>
+    container.querySelector('label[for="host"]')?.textContent ?? null;
+
+  it("shows the text under the operator, and names the box by it", () => {
     render({ host: { operator: "isNot", value: "api" } }, field);
     expect(input().value).toBe("api");
-    expect(caption()).toBe("is not exactly");
+    expect(label()).toBe("host is not exactly");
+    expect(lineAboveControl()).toBeNull();
     // In words only: the prefix is the command's notation.
     expect(container.textContent).not.toContain("!=");
   });
@@ -340,12 +377,12 @@ describe("DataTableFilterInput with an operator", () => {
     expect(setFilterValue).toHaveBeenLastCalledWith(null);
   });
 
-  // Regression: only text was read, so a number column's `>500` was a
-  // caption over an empty box.
+  // Regression: only text was read, so a number column's `>500` was an
+  // empty box.
   it("shows a number under an operator", () => {
     render({ host: { operator: "gt", value: 500 } }, field);
     expect(input().value).toBe("500");
-    expect(caption()).toBe("is greater than");
+    expect(label()).toBe("host is greater than");
     act(() => {
       vi.advanceTimersByTime(600);
     });
@@ -361,7 +398,7 @@ describe("DataTableFilterInput with an operator", () => {
     render({ host: "api" }, field);
     type("edge");
     expect(setFilterValue).toHaveBeenLastCalledWith("edge");
-    expect(caption()).toBeNull();
+    expect(label()).toBe("host");
   });
 });
 
@@ -417,16 +454,17 @@ describe("DataTableFilterSlider with a comparison", () => {
     ["lte", "is at most"],
     ["lt", "is less than"],
   ])(
-    "says %s above the range, which shows both the same way",
+    "names the range by %s, which shows both the same way",
     (operator, label) => {
       render({ latency: { operator, value: [500] } }, field);
-      expect(caption()).toBe(label);
+      expect(groupName()).toBe(label);
+      expect(lineAboveControl()).toBeNull();
     },
   );
 
   it("says nothing for a plain range", () => {
     render({ latency: [100, 500] }, field);
-    expect(caption()).toBeNull();
+    expect(groupName()).toBeNull();
   });
 
   it("writes a plain range once a bound is edited", () => {
