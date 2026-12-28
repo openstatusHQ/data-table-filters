@@ -41,8 +41,14 @@ function getComparisonRange(
   max: number,
 ) {
   if (typeof bound !== "number") return null;
-  if (operator === "gt" || operator === "gte") return [bound, max];
-  if (operator === "lt" || operator === "lte") return [min, bound];
+  // The number can lie outside what the rows hold (`<=500` where the lowest
+  // is 603): the range then starts or ends at it instead of running backwards.
+  if (operator === "gt" || operator === "gte") {
+    return [bound, Math.max(bound, max)];
+  }
+  if (operator === "lt" || operator === "lte") {
+    return [Math.min(bound, min), bound];
+  }
   return null;
 }
 

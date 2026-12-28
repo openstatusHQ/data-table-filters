@@ -2,6 +2,7 @@
 
 import { DataTableFilterCheckbox } from "@dtf/registry/components/data-table/data-table-filter-checkbox";
 import { DataTableFilterInput } from "@dtf/registry/components/data-table/data-table-filter-input";
+import { DataTableFilterResetButton } from "@dtf/registry/components/data-table/data-table-filter-reset-button";
 import { DataTableFilterSlider } from "@dtf/registry/components/data-table/data-table-filter-slider";
 import { DataTableContext } from "@dtf/registry/components/data-table/data-table-provider";
 import { DataTableSheetRowAction } from "@dtf/registry/components/data-table/data-table-sheet/data-table-sheet-row-action";
@@ -133,7 +134,7 @@ describe("DataTableFilterCheckbox with a negated filter", () => {
     />
   );
 
-  it("checks the values under the operator and says it is a negation", () => {
+  it("marks the values under the operator and says it is a negation", () => {
     render({ level: { operator: "not", value: ["error", "warn"] } }, field);
     expect(checkbox("error").getAttribute("aria-checked")).toBe("true");
     expect(checkbox("warn").getAttribute("aria-checked")).toBe("true");
@@ -141,9 +142,40 @@ describe("DataTableFilterCheckbox with a negated filter", () => {
     expect(caption()).toBe("is not");
   });
 
-  it("says nothing for a plain filter", () => {
+  // Regression: `level:!success` drew a check on Success, the one level the
+  // table did not show. Only the caption said otherwise.
+  it("crosses out an excluded value instead of checking it", () => {
+    render({ level: { operator: "not", value: ["error"] } }, field);
+    const excluded = checkbox("error");
+    expect(excluded.hasAttribute("data-excluded")).toBe(true);
+    const classes = excluded.className.split(" ");
+    // No check, no filled box: a cross drawn by the two pseudo-elements.
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        "[&_svg]:hidden",
+        "bg-transparent!",
+        "before:rotate-45",
+        "after:-rotate-45",
+      ]),
+    );
+    expect(checkbox("warn").hasAttribute("data-excluded")).toBe(false);
+    expect(checkbox("warn").className).not.toContain("[&_svg]:hidden");
+  });
+
+  it("names the boxes by the caption", () => {
+    render({ level: { operator: "not", value: ["error"] } }, field);
+    const group = container.querySelector('[role="group"]')!;
+    const label = document.getElementById(
+      group.getAttribute("aria-labelledby")!,
+    );
+    expect(label?.textContent).toBe("is not");
+  });
+
+  it("says nothing for a plain filter, and checks its values", () => {
     render({ level: ["error"] }, field);
     expect(checkbox("error").getAttribute("aria-checked")).toBe("true");
+    expect(checkbox("error").hasAttribute("data-excluded")).toBe(false);
+    expect(container.querySelector('[role="group"]')).toBeNull();
     expect(caption()).toBeNull();
   });
 
@@ -188,6 +220,17 @@ describe("DataTableFilterCheckbox with a negated filter", () => {
     expect(setFilterValue).toHaveBeenLastCalledWith(["error"]);
   });
 
+  // Regression: "only" went through the operator like a box does, so on
+  // `level:!error` it wrote `!warn`: every level except the one asked for.
+  it("writes a plain filter from only, under a negation too", () => {
+    render({ level: { operator: "not", value: ["error"] } }, field);
+    const only = [...container.querySelectorAll("button")].filter(
+      (button) => button.textContent === "only",
+    )[1]!;
+    clickOn(only);
+    expect(setFilterValue).toHaveBeenLastCalledWith(["warn"]);
+  });
+
   it("keeps the operator when a value is added or removed", () => {
     render({ level: { operator: "not", value: ["error"] } }, field);
     clickOn(checkbox("warn"));
@@ -207,6 +250,40 @@ describe("DataTableFilterCheckbox with a negated filter", () => {
     render({ level: ["error"] }, field);
     clickOn(checkbox("warn"));
     expect(setFilterValue).toHaveBeenLastCalledWith(["error", "warn"]);
+  });
+});
+
+describe("DataTableFilterResetButton with an operator", () => {
+  const field = (
+    <DataTableFilterResetButton<Row>
+      type="checkbox"
+      label="Level"
+      value="level"
+      options={levelOptions}
+    />
+  );
+  const count = () => container.querySelector("span")?.textContent ?? null;
+
+  // Regression: `{ operator, value }` is not an array, so `level:!error,warn`
+  // counted as 1 next to two marked boxes.
+  it("counts the values under the operator", () => {
+    render({ level: { operator: "not", value: ["error", "warn"] } }, field);
+    expect(count()).toBe("2");
+  });
+
+  it("counts one for a single value under an operator", () => {
+    render({ level: { operator: "isNot", value: "api" } }, field);
+    expect(count()).toBe("1");
+  });
+
+  it("counts a plain list as before", () => {
+    render({ level: ["error", "warn", "info"] }, field);
+    expect(count()).toBe("3");
+  });
+
+  it("shows nothing without a filter", () => {
+    render({}, field);
+    expect(count()).toBeNull();
   });
 });
 
@@ -263,6 +340,23 @@ describe("DataTableFilterInput with an operator", () => {
     expect(setFilterValue).toHaveBeenLastCalledWith(null);
   });
 
+  // Regression: only text was read, so a number column's `>500` was a
+  // caption over an empty box.
+  it("shows a number under an operator", () => {
+    render({ host: { operator: "gt", value: 500 } }, field);
+    expect(input().value).toBe("500");
+    expect(caption()).toBe("is greater than");
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(setFilterValue).not.toHaveBeenCalled();
+    type("600");
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "gt",
+      value: "600",
+    });
+  });
+
   it("writes the bare text for a plain filter, as before", () => {
     render({ host: "api" }, field);
     type("edge");
@@ -300,6 +394,20 @@ describe("DataTableFilterSlider with a comparison", () => {
       });
       expect(bounds()).toEqual(shown);
       expect(setFilterValue).not.toHaveBeenCalled();
+    },
+  );
+
+  // Regression: `latency:<=500` over rows from 603 up showed 603 to 500.
+  it.each([
+    ["lte", [-5], ["-5", "-5"]],
+    ["lt", [-5], ["-5", "-5"]],
+    ["gte", [9000], ["9000", "9000"]],
+    ["gt", [9000], ["9000", "9000"]],
+  ])(
+    "never shows %s as a range that runs backwards",
+    (operator, value, shown) => {
+      render({ latency: { operator, value } }, field);
+      expect(bounds()).toEqual(shown);
     },
   );
 

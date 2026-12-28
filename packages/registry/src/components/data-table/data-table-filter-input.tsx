@@ -14,8 +14,14 @@ import { useEffect, useState } from "react";
 import type { DataTableInputFilterField } from "./types";
 import { operatorCaptionClassName, operatorLabel } from "./utils";
 
+// A number column's box holds a number once it has been through the URL or
+// the command (`latency:>500`); the box shows it as the text it is typed as.
 function getFilter(filterValue: unknown) {
-  return typeof filterValue === "string" ? filterValue : null;
+  if (typeof filterValue === "string") return filterValue;
+  if (typeof filterValue === "number" && !Number.isNaN(filterValue)) {
+    return String(filterValue);
+  }
+  return null;
 }
 
 export function DataTableFilterInput<TData>({
@@ -38,6 +44,9 @@ export function DataTableFilterInput<TData>({
   useEffect(() => {
     const newValue = debouncedInput?.trim() === "" ? null : debouncedInput;
     if (debouncedInput === null) return;
+    // What the box already shows is the filter: writing it back would turn
+    // the number under `>500` into the text "500" without a keystroke.
+    if (newValue === filters) return;
     column?.setFilterValue(
       operator && newValue !== null ? { operator, value: newValue } : newValue,
     );

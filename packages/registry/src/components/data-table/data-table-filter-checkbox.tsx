@@ -17,9 +17,24 @@ import {
 } from "@dtf/registry/lib/style";
 import { cn } from "@dtf/registry/lib/utils";
 import { Search } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { DataTableCheckboxFilterField } from "./types";
 import { operatorCaptionClassName, operatorLabel } from "./utils";
+
+/**
+ * A box whose value is excluded (`level:!error`): a cross on a plain box
+ * instead of the check on a filled one, which reads as "these rows show".
+ *
+ * Drawn here and not in `ui/checkbox`: that file is the project's own, and
+ * its check icon is not a prop. Set from what this component knows instead of
+ * `data-[state=checked]`, which Radix and Base UI spell differently; the `!`
+ * is what beats the primitive's own checked colors.
+ */
+const excludedCheckboxClassName = cn(
+  "border-input! text-foreground! relative bg-transparent! [&_svg]:hidden",
+  "before:absolute before:top-1/2 before:left-1/2 before:h-[1.5px] before:w-2.5 before:-translate-1/2 before:rotate-45 before:bg-current",
+  "after:absolute after:top-1/2 after:left-1/2 after:h-[1.5px] after:w-2.5 after:-translate-1/2 after:-rotate-45 after:bg-current",
+);
 
 export function DataTableFilterCheckbox<TData>({
   value: _value,
@@ -28,6 +43,7 @@ export function DataTableFilterCheckbox<TData>({
 }: DataTableCheckboxFilterField<TData>) {
   const value = _value as string;
   const [inputValue, setInputValue] = useState("");
+  const captionId = useId();
   const { table, columnFilters, isLoading, getFacetedUniqueValues } =
     useDataTable();
   const column = table.getColumn(value);
@@ -46,8 +62,9 @@ export function DataTableFilterCheckbox<TData>({
   );
 
   // The command can negate the filter (`level:!error`): the value is then
-  // `{ operator, value }`. The boxes show the values under the operator, and
-  // toggling one keeps it.
+  // `{ operator, value }`. The boxes show the values under the operator,
+  // crossed out and not checked since those are the rows left out, and
+  // toggling one keeps the operator.
   const { operator, value: plainValue } = splitOperator(filterValue);
 
   // CHECK: it could be filterValue or searchValue
@@ -93,10 +110,16 @@ export function DataTableFilterCheckbox<TData>({
         </InputGroup>
       ) : null}
       {operator ? (
-        <p className={operatorCaptionClassName}>{operatorLabel(operator)}</p>
+        <p id={captionId} className={operatorCaptionClassName}>
+          {operatorLabel(operator)}
+        </p>
       ) : null}
       {/* FIXME: due to the added max-h and overflow-y-auto, the hover state and border is laying on top of the scroll bar */}
       <div
+        // Named by the caption, so "checked" is not announced on its own
+        // for a value the filter leaves out.
+        role={operator ? "group" : undefined}
+        aria-labelledby={operator ? captionId : undefined}
         className={cn(
           "max-h-[200px] overflow-y-auto border empty:border-none",
           boxSurfaceClassName,
@@ -107,6 +130,7 @@ export function DataTableFilterCheckbox<TData>({
           // .sort((a, b) => a.label.localeCompare(b.label))
           ?.map((option, index) => {
             const checked = filters.includes(option.value);
+            const excluded = checked && operator === "not";
 
             return (
               <div
@@ -122,6 +146,8 @@ export function DataTableFilterCheckbox<TData>({
                 <Checkbox
                   id={`${value}-${option.value}`}
                   checked={checked}
+                  data-excluded={excluded ? "" : undefined}
+                  className={excluded ? excludedCheckboxClassName : undefined}
                   onCheckedChange={(checked) => {
                     setFilters(
                       checked
@@ -160,7 +186,10 @@ export function DataTableFilterCheckbox<TData>({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setFilters([option.value])}
+                    // A plain filter, whatever operator the list is under:
+                    // "only" under `level:!success` kept the negation and
+                    // showed everything except the value it was clicked on.
+                    onClick={() => column?.setFilterValue([option.value])}
                     // Hidden with opacity, not `display`, so it can take focus
                     // and nothing moves when it shows.
                     className={cn(
