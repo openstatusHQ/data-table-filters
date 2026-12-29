@@ -215,6 +215,7 @@ function ClientInner() {
         footerSlot={
           <SocialsFooter
             showConfigurationDropdown={false}
+            showOperators
             prefetchEnabled={false}
             adapterType="nuqs"
           />

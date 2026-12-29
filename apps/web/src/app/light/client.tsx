@@ -154,6 +154,12 @@ function ClientInner() {
           showConfigurationDropdown={false}
           prefetchEnabled={false}
           adapterType="nuqs"
+          syntaxExamples={[
+            { description: "Contains", example: "url:api" },
+            { description: "Any of", example: "region:hnd1,sin1" },
+            { description: "Range", example: "latency:100-500" },
+            { description: "With spaces", example: 'url:"api server"' },
+          ]}
         />
       }
       sheetSlot={

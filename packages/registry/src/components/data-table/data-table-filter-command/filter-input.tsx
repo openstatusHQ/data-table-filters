@@ -34,8 +34,12 @@ const SLOT_FONT_FACE = `@font-face{font-family:${SLOT_FONT};src:url(data:font/wo
 // pills drift off the glyphs: one constant, the slot font first, then the
 // monospace `font-mono` would give. 16px on touch keeps iOS from zooming on
 // focus.
+//
+// No ligatures: a font that has them (Geist Mono) draws `host:=a` with the
+// key's colon and the operator as one glyph, in the key's muted colour, and
+// `>=` as a sign nobody typed.
 export const commandTextClassName =
-  "[font-family:data-table-filter-slot,var(--font-mono,ui-monospace,monospace)] text-base tracking-normal pointer-fine:text-sm";
+  "[font-family:data-table-filter-slot,var(--font-mono,ui-monospace,monospace)] text-base tracking-normal [font-variant-ligatures:none] pointer-fine:text-sm";
 
 // An alpha of the foreground rather than `bg-muted`: the box takes the muted
 // colour itself on hover, which made the tint disappear.
@@ -43,6 +47,11 @@ const filterClassName = cn(
   "bg-foreground/6 data-hover:bg-foreground/10",
   boxRadiusClassName,
 );
+
+// The box a remove button is placed in: a box of its own, so the button moves
+// with it. Placed against a bare inline span, the button's position depends
+// on the browser laying it out again whenever the text before it changes.
+const slotClassName = "relative inline-block";
 
 /**
  * Marks the filter under the pointer (`data-hover`). Spread on a box that
@@ -230,7 +239,7 @@ export function DataTableFilterCommandHighlight({
           }
           return (
             <React.Fragment key={i}>
-              <span data-slot="command-filter-slot" className="relative">
+              <span data-slot="command-filter-slot" className={slotClassName}>
                 {COMMAND_SLOT}
                 {remove(i - 1)}
               </span>
@@ -262,7 +271,7 @@ export function DataTableFilterCommandHighlight({
             {last && slotted ? (
               // the same box as a slot in the text, so the button does not
               // move when a space is typed after the filter
-              <span data-slot="command-filter-slot" className="relative">
+              <span data-slot="command-filter-slot" className={slotClassName}>
                 {COMMAND_SLOT}
                 {remove(i)}
               </span>
@@ -272,6 +281,78 @@ export function DataTableFilterCommandHighlight({
       })}
     </span>
   );
+}
+
+/**
+ * Replaces the text of the command's input as one edit the browser can undo,
+ * for text that comes from outside the input while it is being typed in (a
+ * suggestion picked). `text` is what the input is to hold, slots included.
+ *
+ * Returns false when it could not: the input is not the one being typed in,
+ * or the browser has no editing command. The text then has to go in through
+ * `value`, which rewrites the input past its undo history.
+ *
+ * Regression: picks used to go in through `value` only, so nothing typed
+ * before a pick, nor the pick itself, could be undone.
+ */
+export function replaceCommandInputText(
+  input: HTMLInputElement | null | undefined,
+  text: string,
+  /** The edit ends a word: the caret goes past the space that follows it. */
+  finished = false,
+): boolean {
+  if (!input || input.readOnly || input.disabled) return false;
+  // an editing command edits whatever has the focus
+  if (document.activeElement !== input) return false;
+  if (typeof document.execCommand !== "function") return false;
+  const from = input.value;
+  if (from === text) return true;
+  // only what differs is replaced, so that undo selects no more than that
+  let start = 0;
+  const shortest = Math.min(from.length, text.length);
+  while (start < shortest && from[start] === text[start]) start++;
+  let end = from.length;
+  let textEnd = text.length;
+  while (
+    end > start &&
+    textEnd > start &&
+    from[end - 1] === text[textEnd - 1]
+  ) {
+    end--;
+    textEnd--;
+  }
+  const { selectionStart, selectionEnd, selectionDirection } = input;
+  input.setSelectionRange(start, end);
+  const insert = text.slice(start, textEnd);
+  // an empty insertion may be refused
+  const done = insert
+    ? document.execCommand("insertText", false, insert)
+    : document.execCommand("delete");
+  if (!done) {
+    input.setSelectionRange(
+      selectionStart,
+      selectionEnd,
+      selectionDirection ?? undefined,
+    );
+    return false;
+  }
+  // The caret goes to the end of the word the edit is in, not to the end of
+  // what was put in. Regression: only what differs is put in, so a pick that
+  // ends like the text it replaces (`or` to `error`) left the caret in the
+  // middle of the word (`err|or`).
+  const isSpace = (char: string | undefined) =>
+    char === COMMAND_SLOT || char === " ";
+  let caret = start + insert.length;
+  while (caret < input.value.length && !isSpace(input.value[caret])) caret++;
+  // Regression: a finished word in front of a space that was there already
+  // left the caret before that space, and what was typed next joined the
+  // pick (`level:errorhost:`). The caret goes past it, as it does past a
+  // space the pick brings along.
+  if (finished && insert && isSpace(input.value[caret])) caret++;
+  if (input.selectionStart !== caret || input.selectionEnd !== caret) {
+    input.setSelectionRange(caret, caret);
+  }
+  return true;
 }
 
 type DataTableFilterCommandInputProps = Omit<

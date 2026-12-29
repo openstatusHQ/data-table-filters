@@ -8,6 +8,7 @@ import {
   DataTableFilterCommandHighlight,
   DataTableFilterCommandInput,
   getCommandCaretFromPoint,
+  replaceCommandInputText,
 } from "@dtf/registry/components/data-table/data-table-filter-command/filter-input";
 import {
   columnFiltersParserFromSchema,
@@ -15,7 +16,9 @@ import {
   getFieldOptions,
   getFilterValue,
   getWordByCaretPosition,
+  hasCommandOperator,
   replaceInputByFieldType,
+  slotCommandInput,
   splitCommandWordOperator,
   toPlainCommandInput,
 } from "@dtf/registry/components/data-table/data-table-filter-command/utils";
@@ -116,6 +119,27 @@ export function DataTableFilterAICommand({
       getCommandInputSegments({ input, schema, filterFields, currentWord }),
     [schema, filterFields, currentWord],
   );
+  const hasNot = useMemo(
+    () => hasCommandOperator({ schema, filterFields, operator: "not" }),
+    [schema, filterFields],
+  );
+  // A pick goes in as an edit of the input, so that the browser can undo it;
+  // `word` is the word being typed once it is in.
+  const pick = (next: string, word: string) => {
+    const text = slotCommandInput(
+      getCommandInputSegments({
+        input: next,
+        schema,
+        filterFields,
+        currentWord: word,
+      }),
+    );
+    if (!replaceCommandInputText(inputRef.current, text, word === "")) {
+      setInputValue(next);
+    }
+    // after the edit: it reports the word at its caret
+    setCurrentWord(word);
+  };
   const segments = useMemo(
     () => getSegments(inputValue),
     [getSegments, inputValue],
@@ -456,20 +480,19 @@ export function DataTableFilterAICommand({
                             e.stopPropagation();
                           }}
                           onSelect={(value) => {
-                            setInputValue((prev) => {
-                              if (currentWord.trim() === "") {
-                                const input = `${prev}${value}`;
-                                return `${input}:`;
-                              }
-                              const isStarting = currentWord === prev;
-                              const prefix = isStarting ? "" : " ";
-                              const input = prev.replace(
-                                `${prefix}${currentWord}`,
-                                `${prefix}${value}`,
-                              );
-                              return `${input}:`;
-                            });
-                            setCurrentWord(`${value}:`);
+                            const word = `${value}:`;
+                            // lots of cheat
+                            const isStarting = currentWord === inputValue;
+                            const prefix = isStarting ? "" : " ";
+                            pick(
+                              currentWord.trim() === ""
+                                ? `${inputValue}${word}`
+                                : `${inputValue.replace(
+                                    `${prefix}${currentWord}`,
+                                    `${prefix}${value}`,
+                                  )}:`,
+                              word,
+                            );
                           }}
                           className="group"
                         >
@@ -502,17 +525,17 @@ export function DataTableFilterAICommand({
                               e.stopPropagation();
                             }}
                             onSelect={(value) => {
-                              setInputValue((prev) =>
+                              pick(
                                 replaceInputByFieldType({
-                                  prev,
+                                  prev: inputValue,
                                   currentWord,
                                   optionValue,
                                   value,
                                   field,
                                   operatorPrefix: commandWord.prefix,
                                 }),
+                                "",
                               );
-                              setCurrentWord("");
                             }}
                           >
                             {`${optionValue}`}
@@ -583,8 +606,7 @@ export function DataTableFilterAICommand({
                             }}
                             onSelect={(value) => {
                               const search = value.replace("suggestion:", "");
-                              setInputValue(`${search} `);
-                              setCurrentWord("");
+                              pick(`${search} `, "");
                             }}
                             className="group"
                           >
@@ -653,6 +675,13 @@ export function DataTableFilterAICommand({
                 <span>
                   Spaces: <Kbd>name:&quot;a b&quot;</Kbd>
                 </span>
+                {/* one operator, as a pointer that they exist: the footer
+                    is a single line, the docs have the rest */}
+                {hasNot ? (
+                  <span>
+                    Not: <Kbd>regions:!a</Kbd>
+                  </span>
+                ) : null}
                 <Separator
                   orientation="vertical"
                   className="my-auto data-[orientation=vertical]:h-3"
