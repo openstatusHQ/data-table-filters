@@ -281,6 +281,23 @@ export const filterSchema = createSchema({
 
 > The `/infinite` route writes the filter state schema manually instead of using `generateFilterSchema` for better TypeScript inference. Both approaches work — use `generateFilterSchema` for convenience, manual for full control.
 
+Pass `operators` to let the fields read a prefix on the value
+(`level=!error`, `latency=>=500`). Each operator goes only to the filter types
+that take it, and a `timerange` takes none. It is off by default; list only
+what the endpoint answering the query understands. See
+[filter operators](/docs/data-layer#request-format).
+
+```tsx
+import { FILTER_OPERATORS } from "@/lib/delimiters";
+
+export const filterSchema = generateFilterSchema(
+  tableSchema.definition,
+  // non-column fields, as above
+  { sort: field.sort(), size: field.number().default(40) },
+  { operators: FILTER_OPERATORS },
+);
+```
+
 The mapping from column types to filter state field types:
 
 | Column + Filter                   | filter state Field                              |

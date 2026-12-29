@@ -5,6 +5,7 @@ export default defineConfig({
   plugins: [tsconfigPaths()],
   test: {
     environment: "node",
+    setupFiles: ["./vitest.setup.ts"],
     testTimeout: 60_000,
     // PGLite boots a Postgres compiled to WASM, which costs seconds on a
     // loaded CI runner. The `beforeAll` seeds that boot it need the same

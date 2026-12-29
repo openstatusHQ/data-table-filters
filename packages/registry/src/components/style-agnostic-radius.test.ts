@@ -18,6 +18,7 @@ const ALLOWED: Record<string, string[]> = {
   "custom/slider.tsx": ["rounded-full"],
   // 16px / 12px marks: a box radius would turn them into circles
   "data-table/data-table-view-options.tsx": ["rounded-sm"],
+  "data-table/data-table-filter-controls.tsx": ["rounded-sm"],
   "data-table/data-table-cell/data-table-cell-level-indicator.tsx": [
     "rounded-sm",
   ],

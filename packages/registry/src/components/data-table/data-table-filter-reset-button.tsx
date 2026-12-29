@@ -2,6 +2,7 @@
 
 import { useDataTable } from "@dtf/registry/components/data-table/data-table-provider";
 import { Button } from "@dtf/registry/components/ui/button";
+import { splitOperator } from "@dtf/registry/lib/delimiters";
 import { X } from "lucide-react";
 import type { DataTableFilterField } from "./types";
 
@@ -11,14 +12,21 @@ export function DataTableFilterResetButton<TData>({
   const { columnFilters, table } = useDataTable();
   const value = _value as string;
   const column = table.getColumn(value);
-  const filterValue = columnFilters.find((f) => f.id === value)?.value;
+  // The values under an operator are what is counted: `level:!error,warn`
+  // is two, as `level:error,warn` is. The `{ operator, value }` around them
+  // is not an array, and used to count as one whatever it held.
+  const { value: filterValue } = splitOperator(
+    columnFilters.find((f) => f.id === value)?.value,
+  );
 
   // TODO: check if we could useMemo
-  const filters = filterValue
-    ? Array.isArray(filterValue)
-      ? filterValue
-      : [filterValue]
-    : [];
+  // Absent, not falsy: `latency:>=0` is a filter, and its `0` is one value.
+  const filters =
+    filterValue === undefined || filterValue === null || filterValue === ""
+      ? []
+      : Array.isArray(filterValue)
+        ? filterValue
+        : [filterValue];
 
   if (filters.length === 0) return null;
 

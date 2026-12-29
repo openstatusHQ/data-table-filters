@@ -73,15 +73,14 @@ const OPERATOR_LABELS: Record<FilterOperator, string> = {
 };
 
 /**
- * An operator in words, as the filter controls caption a value that carries
- * one (`level:!error` → "is not"). One wording for every control, shown in one
- * place: a muted line right above the control (`operatorCaptionClassName`).
+ * An operator in words (`level:!error` → "is not"). One wording for every
+ * control. It is what assistive technology and the tooltip say: on screen the
+ * operator is the command's own symbol, in a chip beside the filter's label
+ * (`DataTableFilterOperator`).
  */
 export function operatorLabel(operator: FilterOperator): string {
   return OPERATOR_LABELS[operator];
 }
-
-export const operatorCaptionClassName = "text-muted-foreground px-2 text-xs";
 
 /**
  * Whether another `fetchNextPage()` would actually return rows.

@@ -7,12 +7,14 @@ import {
   AccordionTrigger,
 } from "@dtf/registry/components/custom/accordion";
 import { useDataTable } from "@dtf/registry/components/data-table/data-table-provider";
+import { OPERATOR_PREFIXES, splitOperator } from "@dtf/registry/lib/delimiters";
 import * as React from "react";
 import { DataTableFilterCheckbox } from "./data-table-filter-checkbox";
 import { DataTableFilterInput } from "./data-table-filter-input";
 import { DataTableFilterResetButton } from "./data-table-filter-reset-button";
 import { DataTableFilterSlider } from "./data-table-filter-slider";
 import { DataTableFilterTimerange } from "./data-table-filter-timerange";
+import { operatorLabel } from "./utils";
 
 // FIXME: use @container (especially for the slider element) to restructure elements
 
@@ -26,6 +28,36 @@ export const FILTER_COMPONENTS: Record<string, React.ComponentType<any>> = {
   slider: DataTableFilterSlider,
   timerange: DataTableFilterTimerange,
 };
+
+/**
+ * The operator a filter carries (`level:!error`, `latency:>=500`), as the
+ * symbol the command writes it with, in a chip beside the filter's label.
+ *
+ * In the title row and not above the control, where it was a line that came
+ * and went with the operator and pushed the control down: this row is always
+ * there, so nothing moves, and a collapsed filter still shows it. The words
+ * ("is not") are the chip's name for assistive technology and its tooltip.
+ */
+export function DataTableFilterOperator({ value }: { value: string }) {
+  const { columnFilters } = useDataTable();
+  const { operator } = splitOperator(
+    columnFilters.find((filter) => filter.id === value)?.value,
+  );
+  if (!operator) return null;
+
+  return (
+    <span
+      data-slot="filter-operator"
+      title={operatorLabel(operator)}
+      // `rounded-sm`, as the checkbox and the level mark beside it: at 16px
+      // the box radius of the badge would nearly make this a circle.
+      className="bg-muted text-foreground inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-sm px-1 font-mono text-[10px] leading-none font-normal"
+    >
+      <span aria-hidden="true">{OPERATOR_PREFIXES[operator]}</span>
+      <span className="sr-only">{operatorLabel(operator)}</span>
+    </span>
+  );
+}
 
 export function DataTableFilterControls() {
   const { filterFields } = useDataTable();
@@ -65,6 +97,7 @@ export function DataTableFilterControls() {
                       {value}
                     </p>
                   ) : null}
+                  <DataTableFilterOperator value={value} />
                 </div>
                 <DataTableFilterResetButton {...field} />
               </div>

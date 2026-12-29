@@ -3,9 +3,11 @@
 import { TextShimmer } from "@dtf/registry/components/data-table/data-table-filter-command-ai/text-shimmer";
 import { useAIFilters } from "@dtf/registry/components/data-table/data-table-filter-command-ai/use-ai-filters";
 import {
+  commandFilterHoverProps,
   commandTextClassName,
   DataTableFilterCommandHighlight,
   DataTableFilterCommandInput,
+  getCommandCaretFromPoint,
 } from "@dtf/registry/components/data-table/data-table-filter-command/filter-input";
 import {
   columnFiltersParserFromSchema,
@@ -15,6 +17,7 @@ import {
   getWordByCaretPosition,
   replaceInputByFieldType,
   splitCommandWordOperator,
+  toPlainCommandInput,
 } from "@dtf/registry/components/data-table/data-table-filter-command/utils";
 import { useDataTable } from "@dtf/registry/components/data-table/data-table-provider";
 import type { DataTableFilterField } from "@dtf/registry/components/data-table/types";
@@ -40,7 +43,13 @@ import type { TableSchemaDefinition } from "@dtf/registry/lib/table-schema";
 import { cn } from "@dtf/registry/lib/utils";
 import { formatDistanceToNow } from "date-fns";
 import { LoaderCircle, Search, Sparkles, X } from "lucide-react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 
 interface DataTableFilterAICommandProps {
@@ -82,6 +91,8 @@ export function DataTableFilterAICommand({
   const columnFilters = table.state.columnFilters;
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState<boolean>(false);
+  // where a click on the closed trigger was, as a position in its text
+  const caretRef = useRef<number | null>(null);
   const [currentWord, setCurrentWord] = useState<string>("");
   const isSerializingRef = useRef(false);
   const filterFields = useMemo(
@@ -100,16 +111,22 @@ export function DataTableFilterAICommand({
     () => splitCommandWordOperator({ word: currentWord, schema }),
     [currentWord, schema],
   );
-  const segments = useMemo(
-    () =>
-      getCommandInputSegments({
-        input: inputValue,
-        schema,
-        filterFields,
-        currentWord,
-      }),
-    [inputValue, schema, filterFields, currentWord],
+  const getSegments = useCallback(
+    (input: string) =>
+      getCommandInputSegments({ input, schema, filterFields, currentWord }),
+    [schema, filterFields, currentWord],
   );
+  const segments = useMemo(
+    () => getSegments(inputValue),
+    [getSegments, inputValue],
+  );
+  // The closed trigger's filters are the table's: removing one there resets
+  // the column, and the text follows from the filters as it does on close.
+  const removeFilter = (index: number) => {
+    const segment = segments[index];
+    if (segment?.type !== "filter") return;
+    table.getColumn(segment.key.slice(0, -1))?.setFilterValue(undefined);
+  };
   const [lastSearches, setLastSearches] = useLocalStorage<
     {
       search: string;
@@ -244,7 +261,15 @@ export function DataTableFilterAICommand({
 
   useEffect(() => {
     if (open) {
-      inputRef?.current?.focus();
+      const input = inputRef?.current;
+      input?.focus();
+      // Opened by a click on the trigger: the input holds the text the
+      // trigger drew, so the position found there is the caret's.
+      if (input && caretRef.current !== null) {
+        const caret = Math.min(caretRef.current, input.value.length);
+        input.setSelectionRange(caret, caret);
+      }
+      caretRef.current = null;
     }
   }, [open]);
 
@@ -306,7 +331,30 @@ export function DataTableFilterAICommand({
           "text-muted-foreground has-[:focus-visible]:border-ring has-[:focus-visible]:ring-ring/50 cursor-text has-[:focus-visible]:ring-[3px]",
           open ? "hidden" : "visible",
         )}
-        onClick={() => setOpen(true)}
+        onClick={(e) => {
+          // The caret goes where the click was; past the text, to its end.
+          // While a prompt is shown the trigger's text is not the input's.
+          const caret = aiQuery
+            ? null
+            : getCommandCaretFromPoint(
+                e.currentTarget.querySelector("button"),
+                e.clientX,
+                e.clientY,
+              );
+          caretRef.current = caret ?? Infinity;
+          // the word the caret is put into is the one being edited: its
+          // suggestions show, as they do once something is typed there
+          if (caret !== null) {
+            setCurrentWord(
+              getWordByCaretPosition({
+                value: inputValue,
+                caretPosition: Math.min(caret, inputValue.length),
+              }),
+            );
+          }
+          setOpen(true);
+        }}
+        {...commandFilterHoverProps}
       >
         {isLoading || isAILoading ? (
           <LoaderCircle className="size-4 shrink-0 animate-spin opacity-50" />
@@ -323,7 +371,10 @@ export function DataTableFilterAICommand({
           {aiQuery ? (
             <TextShimmer duration={2}>{aiQuery}</TextShimmer>
           ) : inputValue.trim() ? (
-            <DataTableFilterCommandHighlight segments={segments} />
+            <DataTableFilterCommandHighlight
+              segments={segments}
+              onRemove={removeFilter}
+            />
           ) : (
             <span className="text-muted-foreground">Search data table...</span>
           )}
@@ -347,7 +398,8 @@ export function DataTableFilterAICommand({
         filter={(value, search, keywords) =>
           getFilterValue({
             value,
-            search,
+            // cmdk hands back the input's own text, slots included
+            search: toPlainCommandInput(search),
             keywords,
             currentWord: commandWord.word,
           })
@@ -363,14 +415,19 @@ export function DataTableFilterAICommand({
           <DataTableFilterCommandInput
             ref={inputRef}
             segments={segments}
+            getSegments={getSegments}
             value={inputValue}
             onValueChange={setInputValue}
             onKeyDown={handleKeyDown}
             onBlur={handleClose}
-            onInput={(e: React.FormEvent<HTMLInputElement>) => {
-              const caretPosition = e.currentTarget?.selectionStart || -1;
-              const value = e.currentTarget?.value || "";
-              const word = getWordByCaretPosition({ value, caretPosition });
+            // The filters follow the text at once, whatever word the caret
+            // is left next to: while a word is being typed they wait for it.
+            onFilterRemove={() => setCurrentWord("")}
+            onTextInput={({ value, caretPosition }) => {
+              const word = getWordByCaretPosition({
+                value,
+                caretPosition: caretPosition || -1,
+              });
               setCurrentWord(word);
             }}
             placeholder="Search data table..."

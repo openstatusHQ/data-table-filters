@@ -116,6 +116,11 @@ The left sidebar with accordion-based filter controls. Renders the appropriate U
 - **Input** — text search with debounce
 - **Timerange** — date range picker with preset shortcuts
 
+A filter that holds an [operator](#datatablefiltercommand) shows it as a chip
+beside its label, in the command's notation (`!`, `=`, `!=`, `>`, `>=`, `<`,
+`<=`), also while the filter is collapsed. A checkbox value under `!` gets a
+cross instead of a check.
+
 Toggle with `Cmd+B`. For responsive layouts, `DataTableFilterControlsDrawer` provides a mobile-friendly drawer alternative.
 
 ## DataTableFilterCommand
@@ -140,7 +145,27 @@ prefix on the value is read too:
 
 An operator the field does not take is marked invalid and not applied. The
 sidebar reflects a filter set this way and keeps the operator when you change
-the value there; it has no control to pick one.
+the value there; it has no control to pick one. The
+[row detail sheet](#datatablesheetdetails) does, for the value of a row.
+
+Every `key:value` the schema knows is drawn as a pill, while you type and in
+the closed bar:
+
+- **Remove** — the `x` at the end of a pill deletes that filter from the text.
+  On the closed bar it resets the column's filter without opening the command.
+  `Tab` moves from the input to each `x`, `Enter` or `Space` presses it, and
+  `Esc` goes back to the input.
+- **Invalid** — a filter the table would ignore or match nothing by gets a
+  wavy underline. A value the field cannot read, or an operator it does not
+  take, is not applied; a checkbox value outside its options is applied and
+  matches no row.
+- **Editing** — the field is one plain `<input>`, so a click lands on the
+  character under it, and selection, undo, copy and paste work as in any text
+  field. Copied text has plain spaces.
+
+The room for the `x` comes from a tiny font embedded in the component as a
+`data:` URI. Where a content security policy blocks it, filters are still
+tinted but have no `x`.
 
 ```tsx
 <DataTableFilterCommand schema={filterSchema.definition} tableId="my-table" />
@@ -190,6 +215,14 @@ Row detail drawer. Opens when a row is selected. Supports keyboard navigation be
   <DataTableSheetContent fields={sheetFields} />
 </DataTableSheetDetails>
 ```
+
+Each filterable row opens a menu that filters the table by its value. With
+[operators](#datatablefiltercommand) enabled, the menu also offers the ones the
+field takes, each with the command's prefix beside it: **Exact** (`=`) and
+**Exclude** (`!`) on a text input, **Exclude** on a checkbox, **At most**
+(`<=`) and **At least** (`>=`) on a number input. On a slider, "Less or equal
+than" and "Greater or equal than" then write the comparison (`latency:<=974`)
+instead of a range.
 
 ## DataTableFloatingBar
 

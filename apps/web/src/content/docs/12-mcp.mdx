@@ -455,6 +455,14 @@ Your BYOS field types are automatically converted to typed tool parameters:
 | `field.array(field.number())`           | `array of number` (optional) |
 | `field.array(field.stringLiteral(...))` | `array of enum` (optional)   |
 
+A field with [filter operators](/docs/data-layer#request-format)
+(`field.withOperators`, or the `operators` option of `generateFilterSchema`)
+takes its plain value or the same value under one of its operators:
+`{ "level": { "operator": "not", "value": ["error"] } }`. A slider takes a
+`[min, max]` range, or one number under a comparison:
+`{ "latency": { "operator": "gte", "value": 500 } }`. The manifest handler
+offers them when the endpoint declares `capabilities.filterOperators`.
+
 Timestamp fields accept Unix milliseconds over the wire and are deserialized to `Date` objects before reaching your `getData` function.
 
 ## Shared views

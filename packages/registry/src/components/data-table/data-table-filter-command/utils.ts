@@ -572,3 +572,48 @@ export function getCommandInputSegments<TData>({
   if (at < input.length) segments.push({ type: "text", text: input.slice(at) });
   return segments;
 }
+
+/**
+ * The space that ends a filter, as the command's input holds it: an em space
+ * (U+2003), which a one-glyph font draws wide enough for the filter's remove
+ * button. Every other space stays a plain one. Only the input and the layer
+ * drawn over it ever see it — the value handed to the app has plain spaces.
+ */
+export const COMMAND_SLOT = "\u2003";
+
+/** The command's text as the app reads it: every slot a plain space again. */
+export function toPlainCommandInput(input: string) {
+  return input.replace(/\u2003/g, " ");
+}
+
+/**
+ * The command's text as its input holds it: the space right after a filter
+ * becomes a slot. Character for character the same length as the plain text,
+ * so a caret offset means the same in both.
+ */
+export function slotCommandInput(segments: CommandInputSegment[]) {
+  return segments
+    .map((segment, i) =>
+      segment.type === "text" &&
+      segments[i - 1]?.type === "filter" &&
+      segment.text[0] === " "
+        ? `${COMMAND_SLOT}${segment.text.slice(1)}`
+        : segment.text,
+    )
+    .join("");
+}
+
+/**
+ * Where the filter at `segments[index]` sits in the command's text, the space
+ * after it included, so removing the range leaves no double space behind.
+ */
+export function getCommandFilterRange(
+  segments: CommandInputSegment[],
+  index: number,
+): [start: number, end: number] {
+  let start = 0;
+  for (let i = 0; i < index; i++) start += segments[i].text.length;
+  const end = start + (segments[index]?.text.length ?? 0);
+  const next = segments[index + 1];
+  return [start, next?.type === "text" && next.text[0] === " " ? end + 1 : end];
+}
