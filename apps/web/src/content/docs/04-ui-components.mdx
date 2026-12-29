@@ -145,7 +145,8 @@ prefix on the value is read too:
 
 An operator the field does not take is marked invalid and not applied. The
 sidebar reflects a filter set this way and keeps the operator when you change
-the value there; it has no control to pick one.
+the value there; it has no control to pick one. The
+[row detail sheet](#datatablesheetdetails) does, for the value of a row.
 
 Every `key:value` the schema knows is drawn as a pill, while you type and in
 the closed bar:
@@ -212,6 +213,14 @@ Row detail drawer. Opens when a row is selected. Supports keyboard navigation be
   <DataTableSheetContent fields={sheetFields} />
 </DataTableSheetDetails>
 ```
+
+Each filterable row opens a menu that filters the table by its value. With
+[operators](#datatablefiltercommand) enabled, the menu also offers the ones the
+field takes, each with the command's prefix beside it: **Exact** (`=`) and
+**Exclude** (`!`) on a text input, **Exclude** on a checkbox, **At most**
+(`<=`) and **At least** (`>=`) on a number input. On a slider, "Less or equal
+than" and "Greater or equal than" then write the comparison (`latency:<=974`)
+instead of a range.
 
 ## DataTableFloatingBar
 

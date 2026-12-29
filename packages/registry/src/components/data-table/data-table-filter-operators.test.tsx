@@ -13,6 +13,9 @@ import {
   FILTER_OPERATORS,
   OPERATOR_PREFIXES,
 } from "@dtf/registry/lib/delimiters";
+import { StoreContext } from "@dtf/registry/lib/store/context";
+import { field as schemaField } from "@dtf/registry/lib/store/schema/field";
+import type { SchemaDefinition } from "@dtf/registry/lib/store/schema/types";
 import { act, type ContextType, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -555,5 +558,224 @@ describe("DataTableSheetRowAction next to a negated filter", () => {
   it("adds to a plain filter, as before", () => {
     include(["error"]);
     expect(setFilterValue).toHaveBeenLastCalledWith(["error", "warn"]);
+  });
+});
+
+describe("DataTableSheetRowAction with operators enabled", () => {
+  const filterFields: DataTableFilterField<Row>[] = [
+    { label: "Level", value: "level", type: "checkbox", options: levelOptions },
+    { label: "Host", value: "host", type: "input" },
+    { label: "Latency", value: "latency", type: "slider", min: 0, max: 5000 },
+  ];
+
+  // What `generateFilterSchema(…, { operators: FILTER_OPERATORS })` builds:
+  // each field with the operators its filter type takes.
+  const schema: SchemaDefinition = {
+    level: schemaField.withOperators(schemaField.array(schemaField.string()), [
+      "not",
+    ]),
+    host: schemaField.withOperators(schemaField.string(), [
+      "not",
+      "is",
+      "isNot",
+    ]),
+    latency: schemaField.withOperators(
+      schemaField.array(schemaField.number()),
+      ["gt", "gte", "lt", "lte"],
+    ),
+  };
+
+  const plainSchema: SchemaDefinition = {
+    level: schemaField.array(schemaField.string()),
+    host: schemaField.string(),
+    latency: schemaField.array(schemaField.number()),
+  };
+
+  function open(
+    fieldValue: keyof Row,
+    value: string | number,
+    {
+      current,
+      store = schema,
+    }: { current?: unknown; store?: SchemaDefinition | null } = {},
+  ) {
+    const column = { setFilterValue, getFilterValue: () => current };
+    const action = (
+      <DataTableSheetRowAction<Row, DataTableFilterField<Row>>
+        fieldValue={fieldValue}
+        filterFields={filterFields}
+        value={value}
+        table={{ getColumn: () => column } as never}
+      >
+        {String(value)}
+      </DataTableSheetRowAction>
+    );
+    // A menu left open by the last call would be closed by this click.
+    act(() => root.render(null));
+    act(() =>
+      root.render(
+        store ? (
+          <StoreContext.Provider
+            value={{ schema: store, tableId: "test", adapter: {} as never }}
+          >
+            {action}
+          </StoreContext.Provider>
+        ) : (
+          action
+        ),
+      ),
+    );
+    act(() => {
+      container
+        .querySelector("button")!
+        .dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+        );
+    });
+  }
+
+  function items() {
+    return [...document.body.querySelectorAll('[role="menuitem"]')];
+  }
+
+  // The words of each item, without the operator's symbol beside them.
+  function labels() {
+    return items().map((item) => {
+      const copy = item.cloneNode(true) as Element;
+      copy.querySelector('[data-slot="dropdown-menu-shortcut"]')?.remove();
+      return copy.textContent;
+    });
+  }
+
+  function choose(label: string) {
+    const item = items()[labels().indexOf(label)];
+    if (!item) throw new Error(`no "${label}" item`);
+    clickOn(item);
+  }
+
+  it("offers an exact match and an exclusion on a text input", () => {
+    open("host", "acme-shop.com");
+    expect(labels()).toEqual(["Include", "Exact", "Exclude", "Copy value"]);
+
+    choose("Exact");
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "is",
+      value: "acme-shop.com",
+    });
+  });
+
+  it("excludes the value of a text input", () => {
+    open("host", "acme-shop.com");
+    choose("Exclude");
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "not",
+      value: "acme-shop.com",
+    });
+  });
+
+  it("shows each operator in the command's notation", () => {
+    open("host", "acme-shop.com");
+    expect(
+      items().map(
+        (item) =>
+          item.querySelector('[data-slot="dropdown-menu-shortcut"]')
+            ?.textContent ?? null,
+      ),
+    ).toEqual([null, "=", "!", null]);
+  });
+
+  it("starts a negated list from a checkbox value", () => {
+    open("level", "warn", { current: ["error"] });
+    expect(labels()).toEqual(["Include", "Exclude", "Copy value"]);
+
+    choose("Exclude");
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "not",
+      value: ["warn"],
+    });
+  });
+
+  it("adds to a negated list that is already there", () => {
+    open("level", "warn", { current: { operator: "not", value: ["error"] } });
+    choose("Exclude");
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "not",
+      value: ["error", "warn"],
+    });
+  });
+
+  it("writes a comparison from a slider value, not a range", () => {
+    open("latency", 974);
+    choose("Less or equal than");
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "lte",
+      value: [974],
+    });
+
+    open("latency", 974);
+    choose("Greater or equal than");
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "gte",
+      value: [974],
+    });
+  });
+
+  it("offers comparisons on a number input", () => {
+    open("host", 974, {
+      store: {
+        host: schemaField.withOperators(schemaField.number(), [
+          "not",
+          "gt",
+          "gte",
+          "lt",
+          "lte",
+        ]),
+      },
+    });
+    expect(labels()).toEqual([
+      "Include",
+      "Exclude",
+      "At most",
+      "At least",
+      "Copy value",
+    ]);
+
+    choose("At least");
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "gte",
+      value: 974,
+    });
+  });
+
+  it("only offers the operators the field takes", () => {
+    open("host", "acme-shop.com", {
+      store: { host: schemaField.withOperators(schemaField.string(), ["not"]) },
+    });
+    expect(labels()).toEqual(["Include", "Exclude", "Copy value"]);
+  });
+
+  it("leaves out an operator the value cannot take", () => {
+    // every operator on a text field, as a hand-written schema may list them
+    open("host", "acme-shop.com", {
+      store: {
+        host: schemaField.withOperators(schemaField.string(), FILTER_OPERATORS),
+      },
+    });
+    expect(labels()).toEqual(["Include", "Exact", "Exclude", "Copy value"]);
+  });
+
+  it.each([
+    ["a schema without operators", plainSchema],
+    ["no store provider", null],
+  ])("keeps the plain menu with %s", (_, store) => {
+    open("host", "acme-shop.com", { store });
+    expect(labels()).toEqual(["Include", "Copy value"]);
+
+    open("level", "warn", { store });
+    expect(labels()).toEqual(["Include", "Copy value"]);
+
+    open("latency", 974, { store });
+    choose("Less or equal than");
+    expect(setFilterValue).toHaveBeenLastCalledWith([0, 974]);
   });
 });
