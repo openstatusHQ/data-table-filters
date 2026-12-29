@@ -39,7 +39,88 @@ export const commandTextClassName =
 
 // An alpha of the foreground rather than `bg-muted`: the box takes the muted
 // colour itself on hover, which made the tint disappear.
-const filterClassName = cn("bg-foreground/6", boxRadiusClassName);
+const filterClassName = cn(
+  "bg-foreground/6 data-hover:bg-foreground/10",
+  boxRadiusClassName,
+);
+
+/**
+ * Marks the filter under the pointer (`data-hover`). Spread on a box that
+ * contains the filters and takes the pointer.
+ *
+ * Not `:hover`: over the open input the filters are in a layer the pointer
+ * goes through, and in the closed trigger the remove button lies on a filter
+ * without being inside it. So the pointer is compared with each filter's box,
+ * which its button is part of.
+ */
+export const commandFilterHoverProps = {
+  onMouseMove(event: React.MouseEvent<HTMLElement>) {
+    const { clientX: x, clientY: y } = event;
+    for (const filter of event.currentTarget.querySelectorAll(
+      '[data-slot="command-filter"]',
+    )) {
+      const box = filter.getBoundingClientRect();
+      filter.toggleAttribute(
+        "data-hover",
+        x >= box.left && x <= box.right && y >= box.top && y <= box.bottom,
+      );
+    }
+  },
+  onMouseLeave(event: React.MouseEvent<HTMLElement>) {
+    for (const filter of event.currentTarget.querySelectorAll("[data-hover]")) {
+      filter.removeAttribute("data-hover");
+    }
+  },
+};
+
+type CaretFromPoint = {
+  caretPositionFromPoint?: (
+    x: number,
+    y: number,
+  ) => { offsetNode: Node; offset: number } | null;
+  caretRangeFromPoint?: (x: number, y: number) => Range | null;
+};
+
+/**
+ * The character of the command's text that a point is on, as the caret
+ * position it stands for in the input: the closed trigger draws the same
+ * string at the same place, so a click on it can put the caret where the
+ * pointer is once the command is open.
+ *
+ * `null` when the point is not on the text (the room after it, the icon, a
+ * click made by the keyboard) or the browser cannot tell.
+ */
+export function getCommandCaretFromPoint(
+  text: Element | null,
+  x: number,
+  y: number,
+): number | null {
+  if (!text) return null;
+  const doc = text.ownerDocument as Document & CaretFromPoint;
+  let node: Node | null = null;
+  let offset = 0;
+  if (doc.caretPositionFromPoint) {
+    const position = doc.caretPositionFromPoint(x, y);
+    node = position?.offsetNode ?? null;
+    offset = position?.offset ?? 0;
+  } else if (doc.caretRangeFromPoint) {
+    const range = doc.caretRangeFromPoint(x, y);
+    node = range?.startContainer ?? null;
+    offset = range?.startOffset ?? 0;
+  }
+  if (!node || node.nodeType !== Node.TEXT_NODE || !text.contains(node)) {
+    return null;
+  }
+  const walker = doc.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  let before = 0;
+  for (let current = walker.nextNode(); current; current = walker.nextNode()) {
+    if (current === node) return before + offset;
+    // the font's `<style>`, where React leaves it in place
+    if (current.parentElement?.tagName === "STYLE") continue;
+    before += current.textContent?.length ?? 0;
+  }
+  return null;
+}
 
 /**
  * Whether the slot font is there. Without it (a content security policy that
@@ -164,6 +245,7 @@ export function DataTableFilterCommandHighlight({
         return (
           <React.Fragment key={i}>
             <span
+              data-slot="command-filter"
               aria-hidden={hidden}
               data-invalid={segment.invalid || undefined}
               data-slotted={slotted || undefined}
@@ -438,6 +520,7 @@ export function DataTableFilterCommandInput({
           inputRef.current?.focus();
         }
       }}
+      {...commandFilterHoverProps}
     >
       <CommandPrimitive.Input
         ref={inputRef}

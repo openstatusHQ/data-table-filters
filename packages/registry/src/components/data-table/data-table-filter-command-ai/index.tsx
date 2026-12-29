@@ -3,9 +3,11 @@
 import { TextShimmer } from "@dtf/registry/components/data-table/data-table-filter-command-ai/text-shimmer";
 import { useAIFilters } from "@dtf/registry/components/data-table/data-table-filter-command-ai/use-ai-filters";
 import {
+  commandFilterHoverProps,
   commandTextClassName,
   DataTableFilterCommandHighlight,
   DataTableFilterCommandInput,
+  getCommandCaretFromPoint,
 } from "@dtf/registry/components/data-table/data-table-filter-command/filter-input";
 import {
   columnFiltersParserFromSchema,
@@ -89,6 +91,8 @@ export function DataTableFilterAICommand({
   const columnFilters = table.state.columnFilters;
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState<boolean>(false);
+  // where a click on the closed trigger was, as a position in its text
+  const caretRef = useRef<number | null>(null);
   const [currentWord, setCurrentWord] = useState<string>("");
   const isSerializingRef = useRef(false);
   const filterFields = useMemo(
@@ -257,7 +261,15 @@ export function DataTableFilterAICommand({
 
   useEffect(() => {
     if (open) {
-      inputRef?.current?.focus();
+      const input = inputRef?.current;
+      input?.focus();
+      // Opened by a click on the trigger: the input holds the text the
+      // trigger drew, so the position found there is the caret's.
+      if (input && caretRef.current !== null) {
+        const caret = Math.min(caretRef.current, input.value.length);
+        input.setSelectionRange(caret, caret);
+      }
+      caretRef.current = null;
     }
   }, [open]);
 
@@ -319,7 +331,20 @@ export function DataTableFilterAICommand({
           "text-muted-foreground has-[:focus-visible]:border-ring has-[:focus-visible]:ring-ring/50 cursor-text has-[:focus-visible]:ring-[3px]",
           open ? "hidden" : "visible",
         )}
-        onClick={() => setOpen(true)}
+        onClick={(e) => {
+          // The caret goes where the click was; past the text, to its end.
+          // While a prompt is shown the trigger's text is not the input's.
+          caretRef.current =
+            (aiQuery
+              ? null
+              : getCommandCaretFromPoint(
+                  e.currentTarget.querySelector("button"),
+                  e.clientX,
+                  e.clientY,
+                )) ?? Infinity;
+          setOpen(true);
+        }}
+        {...commandFilterHoverProps}
       >
         {isLoading || isAILoading ? (
           <LoaderCircle className="size-4 shrink-0 animate-spin opacity-50" />

@@ -8,8 +8,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DataTableFilterField } from "../types";
 import {
+  commandFilterHoverProps,
   DataTableFilterCommandHighlight,
   DataTableFilterCommandInput,
+  getCommandCaretFromPoint,
 } from "./filter-input";
 import { COMMAND_SLOT, getCommandInputSegments } from "./utils";
 
@@ -356,5 +358,134 @@ describe("DataTableFilterCommandHighlight", () => {
     // segments: "free ", level:error, " ", host:api
     expect(onRemove).toHaveBeenCalledWith(3);
     expect(behind).not.toHaveBeenCalled();
+  });
+});
+
+describe("getCommandCaretFromPoint", () => {
+  // jsdom has no layout: the browser's answer to "what is under this point"
+  // is given, and what is checked is the position it stands for in the text.
+  const doc = document as unknown as {
+    caretPositionFromPoint?: () => { offsetNode: Node; offset: number } | null;
+  };
+  const pointAt = (offsetNode: Node | null, offset = 0) => {
+    doc.caretPositionFromPoint = () =>
+      offsetNode ? { offsetNode, offset } : null;
+  };
+  const textNodes = () => {
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    return nodes.filter((node) => node.parentElement?.tagName !== "STYLE");
+  };
+  const draw = (input: string) =>
+    act(() =>
+      root.render(
+        <DataTableFilterCommandHighlight
+          segments={getSegments(input)}
+          onRemove={() => {}}
+        />,
+      ),
+    );
+
+  afterEach(() => {
+    delete doc.caretPositionFromPoint;
+  });
+
+  it("counts the characters before the one under the point", () => {
+    draw("level:error host:api");
+    // the text as the input holds it, slots included
+    const text = `level:error${S}host:api`;
+    const nodes = textNodes();
+    // plus the room drawn for the last filter's button, which is past the
+    // input's text: a position there is the end
+    expect(nodes.map((node) => node.data).join("")).toBe(`${text}${S}`);
+
+    const value = nodes.find((node) => node.data === "api")!;
+    pointAt(value, 2);
+    expect(getCommandCaretFromPoint(container, 0, 0)).toBe(
+      text.indexOf("api") + 2,
+    );
+
+    pointAt(nodes[0], 3);
+    expect(getCommandCaretFromPoint(container, 0, 0)).toBe(3);
+  });
+
+  it("has no position for a point that is not on the text", () => {
+    draw("level:error");
+    // an element, as for the room after the text
+    pointAt(container.firstElementChild);
+    expect(getCommandCaretFromPoint(container, 0, 0)).toBeNull();
+    // text outside the command
+    const outside = document.body.appendChild(document.createTextNode("x"));
+    pointAt(outside);
+    expect(getCommandCaretFromPoint(container, 0, 0)).toBeNull();
+    outside.remove();
+    pointAt(null);
+    expect(getCommandCaretFromPoint(container, 0, 0)).toBeNull();
+  });
+
+  it("has no position where the browser cannot tell", () => {
+    draw("level:error");
+    expect(getCommandCaretFromPoint(container, 0, 0)).toBeNull();
+    expect(getCommandCaretFromPoint(null, 0, 0)).toBeNull();
+  });
+});
+
+describe("commandFilterHoverProps", () => {
+  const filters = () => [
+    ...container.querySelectorAll<HTMLElement>('[data-slot="command-filter"]'),
+  ];
+  const move = (x: number) =>
+    act(() => {
+      container.querySelector("[data-box]")!.dispatchEvent(
+        new MouseEvent("mousemove", {
+          bubbles: true,
+          clientX: x,
+          clientY: 5,
+        }),
+      );
+    });
+
+  beforeEach(() => {
+    act(() =>
+      root.render(
+        <div data-box {...commandFilterHoverProps}>
+          <DataTableFilterCommandHighlight
+            segments={getSegments("level:error host:api")}
+          />
+        </div>,
+      ),
+    );
+    // no layout in jsdom: the two filters side by side, 100px each
+    filters().forEach((filter, i) => {
+      filter.getBoundingClientRect = () =>
+        new DOMRect(i * 100, 0, 100, 10) as DOMRect;
+    });
+  });
+
+  it("marks the filter the pointer is over, and only that one", () => {
+    move(150);
+    expect(filters().map((f) => f.hasAttribute("data-hover"))).toEqual([
+      false,
+      true,
+    ]);
+    move(50);
+    expect(filters().map((f) => f.hasAttribute("data-hover"))).toEqual([
+      true,
+      false,
+    ]);
+    move(500);
+    expect(container.querySelector("[data-hover]")).toBeNull();
+  });
+
+  it("marks nothing once the pointer has left", () => {
+    move(50);
+    act(() => {
+      // React listens for `mouseout` to make its `onMouseLeave`
+      container
+        .querySelector("[data-box]")!
+        .dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+    expect(container.querySelector("[data-hover]")).toBeNull();
   });
 });
