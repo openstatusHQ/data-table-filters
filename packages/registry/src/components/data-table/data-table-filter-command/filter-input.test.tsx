@@ -12,6 +12,7 @@ import {
   DataTableFilterCommandHighlight,
   DataTableFilterCommandInput,
   getCommandCaretFromPoint,
+  replaceCommandInputText,
 } from "./filter-input";
 import { COMMAND_SLOT, getCommandInputSegments } from "./utils";
 
@@ -213,6 +214,20 @@ describe("DataTableFilterCommandInput", () => {
   it("draws one remove button per filter, the last one included", () => {
     render("level:error free host:api");
     expect(removeButtons()).toHaveLength(2);
+  });
+
+  // The button is placed inside its slot, so the slot has to be a box that
+  // moves as one with it. jsdom lays nothing out: this pins the box, the
+  // placement itself is checked in a browser.
+  it("puts every remove button in a box of its own", () => {
+    render("level:error free host:api");
+    for (const button of removeButtons()) {
+      const slot = button.parentElement!;
+      expect(slot.dataset.slot).toBe("command-filter-slot");
+      expect(slot.className.split(" ")).toEqual(
+        expect.arrayContaining(["relative", "inline-block"]),
+      );
+    }
   });
 
   it("draws no button where the input has no slot yet", () => {
@@ -588,5 +603,129 @@ describe("commandFilterHoverProps", () => {
         .dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
     });
     expect(container.querySelector("[data-hover]")).toBeNull();
+  });
+});
+
+// Regression: a picked suggestion was handed to the input as its new value,
+// which a browser takes past its undo history: nothing before the pick could
+// be undone, nor the pick. It now goes in as an edit of the input. What is
+// checked here is which edit is asked for; that undo and redo then work is
+// checked in real browsers.
+describe("replaceCommandInputText", () => {
+  const execCommand = vi.fn<
+    (command: string, ui?: boolean, text?: string) => boolean
+  >(() => true);
+  const doc = document as { execCommand?: unknown };
+  let input: HTMLInputElement;
+
+  const make = (text: string, focus = true) => {
+    input.value = text;
+    if (focus) input.focus();
+    input.setSelectionRange(text.length, text.length);
+  };
+  const selection = () => [input.selectionStart, input.selectionEnd];
+
+  beforeEach(() => {
+    execCommand.mockClear();
+    execCommand.mockImplementation(() => true);
+    doc.execCommand = execCommand;
+    input = document.createElement("input");
+    document.body.appendChild(input);
+  });
+
+  afterEach(() => {
+    delete doc.execCommand;
+    input.remove();
+  });
+
+  it("inserts what a pick adds at the end", () => {
+    make(`level:error${S}host:`);
+    expect(replaceCommandInputText(input, `level:error${S}host:api${S}`)).toBe(
+      true,
+    );
+    expect(execCommand).toHaveBeenCalledTimes(1);
+    expect(execCommand).toHaveBeenCalledWith("insertText", false, `api${S}`);
+    expect(selection()).toEqual([17, 17]);
+  });
+
+  it("replaces only the part that differs", () => {
+    make(`lev${S}host:api${S}`);
+    execCommand.mockImplementation(() => {
+      expect(selection()).toEqual([3, 3]);
+      return true;
+    });
+    expect(replaceCommandInputText(input, `level:${S}host:api${S}`)).toBe(true);
+    expect(execCommand).toHaveBeenCalledWith("insertText", false, "el:");
+  });
+
+  it("selects the text a pick takes the place of", () => {
+    make(`level:error${S}host:api${S}`);
+    execCommand.mockImplementation(() => {
+      expect(selection()).toEqual([6, 11]);
+      return true;
+    });
+    expect(replaceCommandInputText(input, `level:warn${S}host:api${S}`)).toBe(
+      true,
+    );
+    expect(execCommand).toHaveBeenCalledWith("insertText", false, "warn");
+  });
+
+  // the end of the old text is not looked for inside the part both share
+  it("adds a repeated text once", () => {
+    make("ab");
+    execCommand.mockImplementation(() => {
+      expect(selection()).toEqual([2, 2]);
+      return true;
+    });
+    expect(replaceCommandInputText(input, "abab")).toBe(true);
+    expect(execCommand).toHaveBeenCalledWith("insertText", false, "ab");
+  });
+
+  it("deletes when nothing takes the place of the text", () => {
+    make(`level:error${S}host:api${S}`);
+    execCommand.mockImplementation(() => {
+      expect(selection()).toEqual([12, 21]);
+      return true;
+    });
+    expect(replaceCommandInputText(input, `level:error${S}`)).toBe(true);
+    expect(execCommand).toHaveBeenCalledTimes(1);
+    expect(execCommand).toHaveBeenCalledWith("delete");
+  });
+
+  it("edits nothing when the text is the input's already", () => {
+    make("host:api");
+    expect(replaceCommandInputText(input, "host:api")).toBe(true);
+    expect(execCommand).not.toHaveBeenCalled();
+  });
+
+  // an editing command edits whatever has the focus
+  it("leaves an input alone that is not the one typed in", () => {
+    make("host:", false);
+    expect(replaceCommandInputText(input, "host:api")).toBe(false);
+    expect(execCommand).not.toHaveBeenCalled();
+  });
+
+  it("leaves an input alone that cannot be edited", () => {
+    make("host:");
+    input.readOnly = true;
+    expect(replaceCommandInputText(input, "host:api")).toBe(false);
+    expect(replaceCommandInputText(null, "host:api")).toBe(false);
+    expect(execCommand).not.toHaveBeenCalled();
+  });
+
+  it("says so without an editing command", () => {
+    delete doc.execCommand;
+    make("host:");
+    expect(replaceCommandInputText(input, "host:api")).toBe(false);
+  });
+
+  it("puts the selection back when the browser refuses the edit", () => {
+    make(`level:error${S}host:api${S}`);
+    input.setSelectionRange(2, 4);
+    execCommand.mockImplementation(() => false);
+    expect(replaceCommandInputText(input, `level:warn${S}host:api${S}`)).toBe(
+      false,
+    );
+    expect(selection()).toEqual([2, 4]);
   });
 });

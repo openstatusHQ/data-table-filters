@@ -35,6 +35,7 @@ import {
   DataTableFilterCommandHighlight,
   DataTableFilterCommandInput,
   getCommandCaretFromPoint,
+  replaceCommandInputText,
 } from "./filter-input";
 import {
   columnFiltersParserFromSchema,
@@ -42,7 +43,9 @@ import {
   getFieldOptions,
   getFilterValue,
   getWordByCaretPosition,
+  hasCommandOperator,
   replaceInputByFieldType,
+  slotCommandInput,
   splitCommandWordOperator,
   toPlainCommandInput,
 } from "./utils";
@@ -106,6 +109,25 @@ export function DataTableFilterCommand({
       getCommandInputSegments({ input, schema, filterFields, currentWord }),
     [schema, filterFields, currentWord],
   );
+  const hasNot = useMemo(
+    () => hasCommandOperator({ schema, filterFields, operator: "not" }),
+    [schema, filterFields],
+  );
+  // A pick goes in as an edit of the input, so that the browser can undo it;
+  // `word` is the word being typed once it is in.
+  const pick = (next: string, word: string) => {
+    const text = slotCommandInput(
+      getCommandInputSegments({
+        input: next,
+        schema,
+        filterFields,
+        currentWord: word,
+      }),
+    );
+    if (!replaceCommandInputText(inputRef.current, text)) setInputValue(next);
+    // after the edit: it reports the word at its caret
+    setCurrentWord(word);
+  };
   const segments = useMemo(
     () => getSegments(inputValue),
     [getSegments, inputValue],
@@ -356,21 +378,19 @@ export function DataTableFilterCommand({
                         e.stopPropagation();
                       }}
                       onSelect={(value) => {
-                        setInputValue((prev) => {
-                          if (currentWord.trim() === "") {
-                            const input = `${prev}${value}`;
-                            return `${input}:`;
-                          }
-                          // lots of cheat
-                          const isStarting = currentWord === prev;
-                          const prefix = isStarting ? "" : " ";
-                          const input = prev.replace(
-                            `${prefix}${currentWord}`,
-                            `${prefix}${value}`,
-                          );
-                          return `${input}:`;
-                        });
-                        setCurrentWord(`${value}:`);
+                        const word = `${value}:`;
+                        // lots of cheat
+                        const isStarting = currentWord === inputValue;
+                        const prefix = isStarting ? "" : " ";
+                        pick(
+                          currentWord.trim() === ""
+                            ? `${inputValue}${word}`
+                            : `${inputValue.replace(
+                                `${prefix}${currentWord}`,
+                                `${prefix}${value}`,
+                              )}:`,
+                          word,
+                        );
                       }}
                       className="group"
                     >
@@ -403,17 +423,17 @@ export function DataTableFilterCommand({
                           e.stopPropagation();
                         }}
                         onSelect={(value) => {
-                          setInputValue((prev) =>
+                          pick(
                             replaceInputByFieldType({
-                              prev,
+                              prev: inputValue,
                               currentWord,
                               optionValue,
                               value,
                               field,
                               operatorPrefix: commandWord.prefix,
                             }),
+                            "",
                           );
-                          setCurrentWord("");
                         }}
                       >
                         {`${optionValue}`}
@@ -451,8 +471,7 @@ export function DataTableFilterCommand({
                         }}
                         onSelect={(value) => {
                           const search = value.replace("suggestion:", "");
-                          setInputValue(`${search} `);
-                          setCurrentWord("");
+                          pick(`${search} `, "");
                         }}
                         className="group"
                       >
@@ -521,6 +540,13 @@ export function DataTableFilterCommand({
                 <span>
                   Spaces: <Kbd>name:&quot;a b&quot;</Kbd>
                 </span>
+                {/* one operator, as a pointer that they exist: the footer
+                    is a single line, the docs have the rest */}
+                {hasNot ? (
+                  <span>
+                    Not: <Kbd>regions:!a</Kbd>
+                  </span>
+                ) : null}
               </div>
               {lastSearches.length ? (
                 <button

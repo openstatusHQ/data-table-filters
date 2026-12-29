@@ -15,6 +15,7 @@ import {
   getFieldValueByType,
   getFilterValue,
   getWordByCaretPosition,
+  hasCommandOperator,
   notEmpty,
   replaceInputByFieldType,
   serializeFilterValue,
@@ -723,6 +724,43 @@ describe("filter operators in the command", () => {
       .map((s) => s.text.slice(0, s.text.indexOf(":")));
     expect(highlighted).toEqual(Object.keys(parser.parse(input)));
     expect(highlighted).toEqual(["level", "host", "latency", "status", "name"]);
+  });
+
+  describe("hasCommandOperator", () => {
+    it("is true for an operator a field of the command reads", () => {
+      expect(
+        hasCommandOperator({ schema, filterFields, operator: "not" }),
+      ).toBe(true);
+      expect(
+        hasCommandOperator({ schema, filterFields, operator: "gte" }),
+      ).toBe(true);
+    });
+
+    it("is false for a schema without operators", () => {
+      expect(
+        hasCommandOperator({ schema: plain, filterFields, operator: "not" }),
+      ).toBe(false);
+    });
+
+    it("is false for an operator no field takes", () => {
+      expect(
+        hasCommandOperator({
+          schema: { ...plain, host: field.withOperators(plain.host, ["is"]) },
+          filterFields,
+          operator: "not",
+        }),
+      ).toBe(false);
+    });
+
+    it("is false for an operator only on a field the command leaves out", () => {
+      expect(
+        hasCommandOperator({
+          schema,
+          filterFields: filterFields.filter((f) => f.value !== "latency"),
+          operator: "gte",
+        }),
+      ).toBe(false);
+    });
   });
 
   describe("splitCommandWordOperator", () => {

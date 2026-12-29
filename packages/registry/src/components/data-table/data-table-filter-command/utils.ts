@@ -7,6 +7,7 @@ import {
   readOperatorPrefix,
   SLIDER_DELIMITER,
   splitOperator,
+  type FilterOperator,
 } from "@dtf/registry/lib/delimiters";
 import { isArrayOfDates } from "@dtf/registry/lib/is-array";
 import type {
@@ -70,6 +71,33 @@ export function splitCommandWordOperator({
   const { operator, rest } = readOperatorPrefix(word.slice(at + 1));
   if (!operator || !operators?.includes(operator)) return { word, prefix: "" };
   return { word: `${key}:${rest}`, prefix: OPERATOR_PREFIXES[operator] };
+}
+
+/**
+ * Whether a field of the command reads `operator`: what decides if the
+ * command's footer explains it. Not so for a schema without operators, nor
+ * for an operator that is only on fields the command leaves out — typed
+ * there, it would be marked invalid.
+ */
+export function hasCommandOperator<TData>({
+  schema,
+  filterFields,
+  operator,
+}: {
+  schema: SchemaDefinition;
+  filterFields: DataTableFilterField<TData>[];
+  operator: FilterOperator;
+}): boolean {
+  return (filterFields ?? []).some(
+    ({ value }) =>
+      typeof value === "string" &&
+      Object.hasOwn(schema, value) &&
+      Boolean(
+        (schema[value] as FieldBuilder<unknown>)._config.operators?.includes(
+          operator,
+        ),
+      ),
+  );
 }
 
 export function replaceInputByFieldType<TData>({

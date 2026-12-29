@@ -1,7 +1,5 @@
 import { Link } from "@/components/custom/link";
-import { Bluesky } from "@/components/icons/bluesky";
 import { Github } from "@/components/icons/github";
-import { X } from "@/components/icons/x";
 import { ModeToggle } from "@/components/theme/toggle-mode";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,39 +18,33 @@ import {
   PREFETCH_COOKIE_NAME,
 } from "@dtf/registry/lib/constants/cookies";
 import type { AdapterType } from "@dtf/registry/lib/store/adapter/types";
-import { Book, Cog, Command } from "lucide-react";
+import { Book, Cog, Command, Regex } from "lucide-react";
 import NextLink from "next/link";
 import { useState } from "react";
 
 export function SocialsFooter({
   showConfigurationDropdown,
+  showOperators = false,
   prefetchEnabled,
   adapterType,
 }: {
   showConfigurationDropdown: boolean;
+  /** The table's filter schema has operators enabled. */
+  showOperators?: boolean;
   prefetchEnabled: boolean;
   adapterType: AdapterType;
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <div className="grid w-full grid-cols-3 items-center justify-center gap-2 p-1 md:grid-cols-6">
+      <div className="grid w-full grid-cols-3 items-center justify-center gap-2 p-1 md:grid-cols-5">
         <Button variant="ghost" size="icon" asChild>
           <NextLink href="https://github.com/openstatusHQ/data-table-filters">
             <Github />
           </NextLink>
         </Button>
-        <Button variant="ghost" size="icon" asChild>
-          <NextLink href="https://twitter.com/openstatusHQ">
-            <X />
-          </NextLink>
-        </Button>
-        <Button variant="ghost" size="icon" asChild>
-          <NextLink href="https://bsky.app/profile/openstatus.dev">
-            <Bluesky />
-          </NextLink>
-        </Button>
         <ModeToggle className="[&>svg]:h-4 [&>svg]:w-4" />
         <HotkeyDropdown />
+        <SyntaxDropdown showOperators={showOperators} />
         {showConfigurationDropdown ? (
           <ConfigurationDropdown
             prefetchEnabled={prefetchEnabled}
@@ -136,6 +128,62 @@ function HotkeyDropdown() {
             <DropdownMenuShortcut>⌘{hotkey.key}</DropdownMenuShortcut>
           </DropdownMenuItem>
         ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const syntax = [
+  { description: "Contains", example: "host:api" },
+  { description: "Any of", example: "regions:ams,gru" },
+  { description: "Range", example: "latency:100-500" },
+  { description: "With spaces", example: 'host:"api server"' },
+];
+
+const operators = [
+  { description: "Not", example: "level:!error" },
+  { description: "Exactly", example: "host:=api.acme.com" },
+  { description: "Not exactly", example: "host:!=api.acme.com" },
+  { description: "Greater than", example: "latency:>500" },
+  { description: "At least", example: "latency:>=500" },
+  { description: "Less than", example: "latency:<500" },
+  { description: "At most", example: "latency:<=500" },
+  { description: "Literal", example: 'host:"!important"' },
+];
+
+/** What the command input reads. Not a menu of actions: nothing is clickable. */
+function SyntaxDropdown({ showOperators }: { showOperators: boolean }) {
+  const row = (item: { description: string; example: string }) => (
+    <div
+      key={item.description}
+      className="flex items-center justify-between gap-4 px-2 py-1.5 text-sm"
+    >
+      {item.description}
+      <code className="text-muted-foreground font-mono text-xs [font-variant-ligatures:none]">
+        {item.example}
+      </code>
+    </div>
+  );
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon">
+          <Regex />
+          <span className="sr-only">Open filter syntax</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-72" align="start">
+        <DropdownMenuLabel>Filter Syntax</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {syntax.map(row)}
+        {showOperators ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>Operators</DropdownMenuLabel>
+            {operators.map(row)}
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -257,6 +257,7 @@ function ClientInner({
       footerSlot={
         <SocialsFooter
           showConfigurationDropdown
+          showOperators
           prefetchEnabled={prefetchEnabled}
           adapterType={adapterType}
         />
