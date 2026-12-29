@@ -15,6 +15,7 @@ import {
   getWordByCaretPosition,
   replaceInputByFieldType,
   splitCommandWordOperator,
+  toPlainCommandInput,
 } from "@dtf/registry/components/data-table/data-table-filter-command/utils";
 import { useDataTable } from "@dtf/registry/components/data-table/data-table-provider";
 import type { DataTableFilterField } from "@dtf/registry/components/data-table/types";
@@ -40,7 +41,13 @@ import type { TableSchemaDefinition } from "@dtf/registry/lib/table-schema";
 import { cn } from "@dtf/registry/lib/utils";
 import { formatDistanceToNow } from "date-fns";
 import { LoaderCircle, Search, Sparkles, X } from "lucide-react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 
 interface DataTableFilterAICommandProps {
@@ -100,16 +107,22 @@ export function DataTableFilterAICommand({
     () => splitCommandWordOperator({ word: currentWord, schema }),
     [currentWord, schema],
   );
-  const segments = useMemo(
-    () =>
-      getCommandInputSegments({
-        input: inputValue,
-        schema,
-        filterFields,
-        currentWord,
-      }),
-    [inputValue, schema, filterFields, currentWord],
+  const getSegments = useCallback(
+    (input: string) =>
+      getCommandInputSegments({ input, schema, filterFields, currentWord }),
+    [schema, filterFields, currentWord],
   );
+  const segments = useMemo(
+    () => getSegments(inputValue),
+    [getSegments, inputValue],
+  );
+  // The closed trigger's filters are the table's: removing one there resets
+  // the column, and the text follows from the filters as it does on close.
+  const removeFilter = (index: number) => {
+    const segment = segments[index];
+    if (segment?.type !== "filter") return;
+    table.getColumn(segment.key.slice(0, -1))?.setFilterValue(undefined);
+  };
   const [lastSearches, setLastSearches] = useLocalStorage<
     {
       search: string;
@@ -323,7 +336,10 @@ export function DataTableFilterAICommand({
           {aiQuery ? (
             <TextShimmer duration={2}>{aiQuery}</TextShimmer>
           ) : inputValue.trim() ? (
-            <DataTableFilterCommandHighlight segments={segments} />
+            <DataTableFilterCommandHighlight
+              segments={segments}
+              onRemove={removeFilter}
+            />
           ) : (
             <span className="text-muted-foreground">Search data table...</span>
           )}
@@ -347,7 +363,8 @@ export function DataTableFilterAICommand({
         filter={(value, search, keywords) =>
           getFilterValue({
             value,
-            search,
+            // cmdk hands back the input's own text, slots included
+            search: toPlainCommandInput(search),
             keywords,
             currentWord: commandWord.word,
           })
@@ -363,14 +380,16 @@ export function DataTableFilterAICommand({
           <DataTableFilterCommandInput
             ref={inputRef}
             segments={segments}
+            getSegments={getSegments}
             value={inputValue}
             onValueChange={setInputValue}
             onKeyDown={handleKeyDown}
             onBlur={handleClose}
-            onInput={(e: React.FormEvent<HTMLInputElement>) => {
-              const caretPosition = e.currentTarget?.selectionStart || -1;
-              const value = e.currentTarget?.value || "";
-              const word = getWordByCaretPosition({ value, caretPosition });
+            onTextInput={({ value, caretPosition }) => {
+              const word = getWordByCaretPosition({
+                value,
+                caretPosition: caretPosition || -1,
+              });
               setCurrentWord(word);
             }}
             placeholder="Search data table..."

@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
 import type { DataTableFilterField } from "../types";
 import {
   columnFiltersParserFromSchema,
+  COMMAND_SLOT,
+  getCommandFilterRange,
   getCommandInputSegments,
   getFieldValueByType,
   getFilterValue,
@@ -16,8 +18,10 @@ import {
   notEmpty,
   replaceInputByFieldType,
   serializeFilterValue,
+  slotCommandInput,
   splitCommandWordOperator,
   tokenizeFilterInput,
+  toPlainCommandInput,
 } from "./utils";
 
 // ── getWordByCaretPosition ───────────────────────────────────────────────────
@@ -787,5 +791,99 @@ describe("filter operators in the command", () => {
         }),
       ).toBe("level:!error,warn ");
     });
+  });
+});
+
+// ── command slots ────────────────────────────────────────────────────────────
+
+// The input holds the space that ends a filter as an em space, which a font
+// draws wide enough for the filter's remove button. Nothing else may widen,
+// and the app must never see the character.
+describe("command slots", () => {
+  type Row = { level: string; host: string; latency: number };
+
+  const schema = {
+    level: field.withOperators(
+      field.array(field.string()).delimiter(ARRAY_DELIMITER),
+      ["not"],
+    ),
+    host: field.string(),
+    latency: field.array(field.number()).delimiter(SLIDER_DELIMITER),
+  };
+  const filterFields: DataTableFilterField<Row>[] = [
+    { label: "Level", value: "level", type: "checkbox" },
+    { label: "Host", value: "host", type: "input" },
+    { label: "Latency", value: "latency", type: "slider", min: 0, max: 5000 },
+  ];
+  const segments = (input: string) =>
+    getCommandInputSegments({ input, schema, filterFields });
+  const slot = (input: string) => slotCommandInput(segments(input));
+  const S = COMMAND_SLOT;
+
+  it("turns the space after a filter into a slot", () => {
+    expect(slot("level:error host:api foo")).toBe(
+      `level:error${S}host:api${S}foo`,
+    );
+  });
+
+  it("leaves the spaces of free text and of quoted values alone", () => {
+    expect(slot('show me host:"my host name" slow requests')).toBe(
+      `show me host:"my host name"${S}slow requests`,
+    );
+  });
+
+  it("takes only the first of several spaces", () => {
+    expect(slot("level:error   foo")).toBe(`level:error${S}  foo`);
+  });
+
+  it("has no slot after a key the table does not filter by", () => {
+    expect(slot("foo:bar baz level: x")).toBe("foo:bar baz level: x");
+  });
+
+  it("follows the parser on operators and unclosed quotes", () => {
+    expect(slot("level:!error next")).toBe(`level:!error${S}next`);
+    // the quote is not closed yet, so the value ends at the first space
+    expect(slot('host:"my host')).toBe(`host:"my${S}host`);
+  });
+
+  it("puts no slot at the very end without a space", () => {
+    expect(slot("level:error")).toBe("level:error");
+    expect(slot("level:error ")).toBe(`level:error${S}`);
+  });
+
+  it("keeps every character where it was and gives the plain text back", () => {
+    for (const input of [
+      "",
+      "   ",
+      "level:error",
+      ' level:error  host:"a b" show me slow requests latency:100-2000 ',
+      "foo:bar level: latency:abc a-level:error host:'x y'z",
+      "level:!error,warn host:api 日本 🙂",
+    ]) {
+      const slotted = slot(input);
+      expect(slotted).toHaveLength(input.length);
+      expect(toPlainCommandInput(slotted)).toBe(input);
+      // slotting what is already slotted changes nothing
+      expect(slot(toPlainCommandInput(slotted))).toBe(slotted);
+    }
+  });
+
+  it("finds a filter's range, the space after it included", () => {
+    const input = "foo level:error host:api";
+    const all = segments(input);
+    const cut = (index: number) => {
+      const [start, end] = getCommandFilterRange(all, index);
+      return input.slice(0, start) + input.slice(end);
+    };
+    // segments: "foo ", level:error, " ", host:api
+    expect(cut(1)).toBe("foo host:api");
+    expect(cut(3)).toBe("foo level:error ");
+  });
+
+  it("gives the same range for the slotted text", () => {
+    const input = "level:error host:api rest";
+    const slotted = slot(input);
+    const [start, end] = getCommandFilterRange(segments(input), 0);
+    expect(slotted.slice(start, end)).toBe(`level:error${S}`);
   });
 });

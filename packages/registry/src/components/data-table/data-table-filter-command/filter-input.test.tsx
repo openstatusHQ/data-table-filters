@@ -1,0 +1,360 @@
+// @vitest-environment jsdom
+
+import { ARRAY_DELIMITER } from "@dtf/registry/lib/delimiters";
+import { field } from "@dtf/registry/lib/store/schema/field";
+import { Command } from "cmdk";
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DataTableFilterField } from "../types";
+import {
+  DataTableFilterCommandHighlight,
+  DataTableFilterCommandInput,
+} from "./filter-input";
+import { COMMAND_SLOT, getCommandInputSegments } from "./utils";
+
+/**
+ * The command's input draws a filter as a pill with a remove button, in one
+ * plain `<input>`. The room for the button is in the text itself: the input
+ * holds the space that ends a filter as an em space (`COMMAND_SLOT`), which a
+ * font draws wide. That character is this component's business only — the
+ * app, the caret callback and the clipboard get plain spaces.
+ *
+ * jsdom has no layout and no `execCommand`, so what is checked here is the
+ * text on both sides and the path a browser without `execCommand` takes. That
+ * a click lands on the right character, and that undo survives, is checked in
+ * real browsers.
+ */
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+type Row = { level: string; host: string };
+
+const schema = {
+  level: field.array(field.string()).delimiter(ARRAY_DELIMITER),
+  host: field.string(),
+};
+const filterFields: DataTableFilterField<Row>[] = [
+  { label: "Level", value: "level", type: "checkbox" },
+  { label: "Host", value: "host", type: "input" },
+];
+const getSegments = (input: string) =>
+  getCommandInputSegments({ input, schema, filterFields });
+
+const S = COMMAND_SLOT;
+const onValueChange = vi.fn();
+const onTextInput = vi.fn();
+const onBlur = vi.fn();
+let container: HTMLDivElement;
+let root: Root;
+let setValue: (value: string) => void;
+
+function Harness({ initial }: { initial: string }) {
+  const [value, set] = useState(initial);
+  setValue = set;
+  return (
+    <Command shouldFilter={false}>
+      <DataTableFilterCommandInput
+        value={value}
+        segments={getSegments(value)}
+        getSegments={getSegments}
+        onValueChange={(next) => {
+          onValueChange(next);
+          set(next);
+        }}
+        onTextInput={onTextInput}
+        onBlur={onBlur}
+      />
+    </Command>
+  );
+}
+
+function render(initial: string) {
+  act(() => root.render(<Harness initial={initial} />));
+  const input = container.querySelector("input");
+  if (!input) throw new Error("no input");
+  return input;
+}
+
+const layer = () =>
+  container.querySelector('[data-slot="command-input-highlight"]')!;
+const removeButtons = (within: Element = container) => [
+  ...within.querySelectorAll('[data-slot="command-filter-remove"]'),
+];
+
+/** What a user's edit does: the input has the new text, then says so. */
+function type(input: HTMLInputElement, text: string, caret = text.length) {
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )!.set!;
+  act(() => {
+    setter.call(input, text);
+    input.setSelectionRange(caret, caret);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+beforeEach(() => {
+  onValueChange.mockClear();
+  onTextInput.mockClear();
+  onBlur.mockClear();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+describe("DataTableFilterCommandInput", () => {
+  it("holds a slot after each filter and nowhere else", () => {
+    const input = render('level:error host:"a b" free text');
+    expect(input.value).toBe(`level:error${S}host:"a b"${S}free text`);
+  });
+
+  it("draws the text the input holds, character for character", () => {
+    const input = render("show level:error host:api rest");
+    // the style element carries the font, not text
+    const drawn = [...layer().querySelectorAll("span")]
+      .filter((span) => span.children.length === 0)
+      .map((span) => span.textContent);
+    expect(drawn.join("")).not.toBe("");
+    const text = [...layer().childNodes]
+      .map((node) => node.textContent)
+      .join("");
+    expect(text).toBe(input.value);
+  });
+
+  it("hands the app plain spaces", () => {
+    const input = render("");
+    type(input, `level:error${S}host:api${S}x`);
+    expect(onValueChange).toHaveBeenLastCalledWith("level:error host:api x");
+    expect(onTextInput).toHaveBeenLastCalledWith({
+      value: "level:error host:api x",
+      caretPosition: 22,
+    });
+  });
+
+  it("keeps what the user typed in the input until the slots are fixed", () => {
+    const input = render("");
+    // a pasted plain space after a filter: the browser fixes it as an edit of
+    // its own, React must not rewrite the input in the meantime
+    type(input, "level:error x");
+    expect(input.value).toBe("level:error x");
+    expect(onValueChange).toHaveBeenLastCalledWith("level:error x");
+  });
+
+  it("slots a text that is set from outside", () => {
+    const input = render("");
+    act(() => setValue("level:error host:api "));
+    expect(input.value).toBe(`level:error${S}host:api${S}`);
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+
+  it("draws one remove button per filter, the last one included", () => {
+    render("level:error free host:api");
+    expect(removeButtons()).toHaveLength(2);
+  });
+
+  it("draws no button where the input has no slot yet", () => {
+    const input = render("");
+    type(input, "level:error x");
+    expect(removeButtons()).toHaveLength(0);
+  });
+
+  it("removes a filter and the space after it", () => {
+    render("free level:error host:api");
+    act(() => {
+      removeButtons()[0].dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    expect(onValueChange).toHaveBeenLastCalledWith("free host:api");
+  });
+
+  it("keeps the focus in the input when a button is pressed", () => {
+    render("level:error ");
+    const down = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      removeButtons()[0].dispatchEvent(down);
+    });
+    expect(down.defaultPrevented).toBe(true);
+  });
+
+  it("lets Tab reach a button, named after its filter", () => {
+    render("level:error host:api");
+    const [first, second] = removeButtons();
+    expect(first.getAttribute("role")).toBe("button");
+    expect(first.getAttribute("tabindex")).toBe("0");
+    expect(first.getAttribute("aria-label")).toBe("Remove filter level:error");
+    expect(second.getAttribute("aria-label")).toBe("Remove filter host:api");
+  });
+
+  it.each(["Enter", " "])("removes the filter of a button on %j", (key) => {
+    const input = render("free level:error host:api");
+    const [button] = removeButtons() as HTMLElement[];
+    const down = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      button.focus();
+      button.dispatchEvent(down);
+    });
+    expect(onValueChange).toHaveBeenLastCalledWith("free host:api");
+    expect(down.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("is not left while the focus is on one of its buttons", () => {
+    const input = render("level:error host:api");
+    const [button] = removeButtons() as HTMLElement[];
+    act(() => input.focus());
+    act(() => button.focus());
+    expect(onBlur).not.toHaveBeenCalled();
+    act(() => button.blur());
+    expect(onBlur).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes back to the input on Escape from a button", () => {
+    const input = render("level:error ");
+    const [button] = removeButtons() as HTMLElement[];
+    act(() => {
+      button.focus();
+      button.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(input);
+    expect(onBlur).not.toHaveBeenCalled();
+  });
+
+  it("exposes the buttons of its layer and none of the repeated text", () => {
+    render("free level:error host:api");
+    expect(layer().getAttribute("aria-hidden")).toBeNull();
+    const exposed = [...layer().querySelectorAll("*")].filter(
+      (el) => !el.closest("[aria-hidden]") && el.tagName !== "STYLE",
+    );
+    const text = exposed
+      .flatMap((el) => [...el.childNodes])
+      .filter((node) => node.nodeType === Node.TEXT_NODE)
+      .map((node) => node.textContent)
+      .join("");
+    expect(text.replaceAll(S, "")).toBe("");
+  });
+
+  it("copies plain spaces", () => {
+    const input = render("level:error host:api rest");
+    input.setSelectionRange(6, 21);
+    const setData = vi.fn();
+    const copy = Object.assign(
+      new Event("copy", { bubbles: true, cancelable: true }),
+      { clipboardData: { setData } },
+    );
+    act(() => {
+      input.dispatchEvent(copy);
+    });
+    expect(setData).toHaveBeenCalledWith("text/plain", "error host:api ");
+    expect(copy.defaultPrevented).toBe(true);
+  });
+
+  it("cuts plain spaces and removes the selection", () => {
+    const input = render("level:error host:api rest");
+    input.setSelectionRange(11, 20);
+    const setData = vi.fn();
+    act(() => {
+      input.dispatchEvent(
+        Object.assign(new Event("cut", { bubbles: true, cancelable: true }), {
+          clipboardData: { setData },
+        }),
+      );
+    });
+    expect(setData).toHaveBeenCalledWith("text/plain", " host:api");
+    expect(onValueChange).toHaveBeenLastCalledWith("level:error rest");
+  });
+
+  it("marks the input invalid when a filter is", () => {
+    const input = render("level:error");
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+  });
+});
+
+describe("DataTableFilterCommandHighlight", () => {
+  const draw = (input: string, onRemove?: (index: number) => void) =>
+    act(() =>
+      root.render(
+        <DataTableFilterCommandHighlight
+          segments={getSegments(input)}
+          onRemove={onRemove}
+        />,
+      ),
+    );
+
+  it("draws the slots without being given the input's text", () => {
+    draw("level:error host:api");
+    expect(
+      container.querySelectorAll('[data-slot="command-filter-slot"]'),
+    ).toHaveLength(2);
+  });
+
+  it("draws no button without something to do with it", () => {
+    draw("level:error host:api");
+    expect(removeButtons()).toHaveLength(0);
+  });
+
+  it("puts the focus on the trigger it is drawn in after a removal by key", () => {
+    const onRemove = vi.fn();
+    act(() =>
+      root.render(
+        <button type="button">
+          <DataTableFilterCommandHighlight
+            segments={getSegments("level:error")}
+            onRemove={onRemove}
+          />
+        </button>,
+      ),
+    );
+    const [button] = removeButtons() as HTMLElement[];
+    act(() => {
+      button.focus();
+      button.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    expect(onRemove).toHaveBeenCalledWith(0);
+    expect(document.activeElement).toBe(container.querySelector("button"));
+  });
+
+  it("names the filter's segment and does not reach what is behind it", () => {
+    const onRemove = vi.fn();
+    // the closed trigger opens the command on a click anywhere in its box
+    const behind = vi.fn();
+    act(() =>
+      root.render(
+        <div onClick={behind}>
+          <DataTableFilterCommandHighlight
+            segments={getSegments("free level:error host:api")}
+            onRemove={onRemove}
+          />
+        </div>,
+      ),
+    );
+    act(() => {
+      removeButtons()[1].dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    // segments: "free ", level:error, " ", host:api
+    expect(onRemove).toHaveBeenCalledWith(3);
+    expect(behind).not.toHaveBeenCalled();
+  });
+});

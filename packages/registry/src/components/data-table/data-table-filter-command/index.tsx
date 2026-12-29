@@ -21,7 +21,13 @@ import { boxRadiusClassName } from "@dtf/registry/lib/style";
 import { cn } from "@dtf/registry/lib/utils";
 import { formatDistanceToNow } from "date-fns";
 import { LoaderCircle, Search, X } from "lucide-react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { DataTableFilterField } from "../types";
 import {
   commandTextClassName,
@@ -36,6 +42,7 @@ import {
   getWordByCaretPosition,
   replaceInputByFieldType,
   splitCommandWordOperator,
+  toPlainCommandInput,
 } from "./utils";
 
 interface DataTableFilterCommandProps {
@@ -90,16 +97,22 @@ export function DataTableFilterCommand({
     () => splitCommandWordOperator({ word: currentWord, schema }),
     [currentWord, schema],
   );
-  const segments = useMemo(
-    () =>
-      getCommandInputSegments({
-        input: inputValue,
-        schema,
-        filterFields,
-        currentWord,
-      }),
-    [inputValue, schema, filterFields, currentWord],
+  const getSegments = useCallback(
+    (input: string) =>
+      getCommandInputSegments({ input, schema, filterFields, currentWord }),
+    [schema, filterFields, currentWord],
   );
+  const segments = useMemo(
+    () => getSegments(inputValue),
+    [getSegments, inputValue],
+  );
+  // The closed trigger's filters are the table's: removing one there resets
+  // the column, and the text follows from the filters as it does on close.
+  const removeFilter = (index: number) => {
+    const segment = segments[index];
+    if (segment?.type !== "filter") return;
+    table.getColumn(segment.key.slice(0, -1))?.setFilterValue(undefined);
+  };
   const [lastSearches, setLastSearches] = useLocalStorage<
     {
       search: string;
@@ -205,7 +218,10 @@ export function DataTableFilterCommand({
           )}
         >
           {inputValue.trim() ? (
-            <DataTableFilterCommandHighlight segments={segments} />
+            <DataTableFilterCommandHighlight
+              segments={segments}
+              onRemove={removeFilter}
+            />
           ) : (
             <span className="text-muted-foreground">Search data table...</span>
           )}
@@ -229,7 +245,8 @@ export function DataTableFilterCommand({
         filter={(value, search, keywords) =>
           getFilterValue({
             value,
-            search,
+            // cmdk hands back the input's own text, slots included
+            search: toPlainCommandInput(search),
             keywords,
             currentWord: commandWord.word,
           })
@@ -246,6 +263,7 @@ export function DataTableFilterCommand({
           <DataTableFilterCommandInput
             ref={inputRef}
             segments={segments}
+            getSegments={getSegments}
             value={inputValue}
             onValueChange={setInputValue}
             onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -270,10 +288,11 @@ export function DataTableFilterCommand({
               setLastSearches([...lastSearches, { search, timestamp }]);
               return;
             }}
-            onInput={(e: React.FormEvent<HTMLInputElement>) => {
-              const caretPosition = e.currentTarget?.selectionStart || -1;
-              const value = e.currentTarget?.value || "";
-              const word = getWordByCaretPosition({ value, caretPosition });
+            onTextInput={({ value, caretPosition }) => {
+              const word = getWordByCaretPosition({
+                value,
+                caretPosition: caretPosition || -1,
+              });
               setCurrentWord(word);
             }}
             placeholder="Search data table..."
