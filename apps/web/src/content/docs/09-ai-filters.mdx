@@ -64,6 +64,25 @@ Set your API key in `.env`:
 ANTHROPIC_API_KEY=sk-ant-...
 ```
 
+To let the model answer with [filter operators](/docs/data-layer#request-format)
+(_"everything but errors"_, _"slower than 500ms"_), pass the ones your filter
+schema reads:
+
+```ts
+import { FILTER_OPERATORS } from "@/lib/delimiters";
+
+export const POST = createAIFilterHandler({
+  model: anthropic("claude-sonnet-4-20250514"),
+  schema: tableSchema.definition,
+  operators: FILTER_OPERATORS,
+});
+```
+
+The prompt then describes each operator and the output schema accepts
+`{ operator, value }` on the fields that take one. The client reads the
+operators from the `schema` prop, so it needs no extra prop; an operator the
+filter schema does not list is dropped from the response.
+
 Swap `anthropic(...)` for any Vercel AI SDK provider — `openai("gpt-4o-mini")`, `google("gemini-2.0-flash")`, etc.
 
 ### Vercel AI Gateway

@@ -77,7 +77,19 @@ field.array(field.stringLiteral([...]))     // Literal[]
 field.array(field.string())
   .default(["default"])                     // Default value on reset
   .delimiter(",")                           // URL serialization separator
+
+// Filter operators (apply last)
+field.withOperators(field.string(), ["not", "is", "isNot"])
+                                            // string | { operator, value: string } | null
+                                            // "api", "!api", "=api.acme.com"
 ```
+
+`field.withOperators` lets a field carry one
+[filter operator](/docs/data-layer#request-format) as a prefix on its value. A
+value without a prefix parses as before; a prefix that is not in the list
+parses to `null`. A plain value that starts like an operator is written with a
+leading `~` (`~!foo`). `generateFilterSchema` adds it for you with its
+`operators` option.
 
 ## Adapters
 

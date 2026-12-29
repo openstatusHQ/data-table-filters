@@ -149,5 +149,6 @@ The filters mean the same thing they mean everywhere else (see [Database](/docs/
 
 - Text search is a case-insensitive substring match (`positionCaseInsensitiveUTF8`). `%` and `_` mean themselves.
 - An `Array(...)` column filters with `hasAny`, and its facet counts members (`arrayJoin`).
+- A value under a [filter operator](/docs/data-layer#request-format) needs no setup: a negation is `NOT ifNull((...), 0)`, so a row with an empty cell is kept, and a comparison is `>`, `>=`, `<` or `<=` against one number.
 - Slider bounds are computed without the slider's own filter, so the full range stays visible after the user narrows it.
 - Counts and the discovered time range come from one scan (`countIf`, `minIf`, `maxIf`).
