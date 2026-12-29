@@ -55,7 +55,8 @@ interface DataTableSheetRowActionProps<
   > {
   fieldValue: TFields["value"];
   filterFields: TFields[];
-  value: string | number | boolean;
+  /** The row's value. A list for an array column: one value per member. */
+  value: string | number | boolean | readonly (string | number | boolean)[];
   table: Table<DataTableFeatures, TData>;
 }
 
@@ -65,7 +66,7 @@ export function DataTableSheetRowAction<
 >({
   fieldValue,
   filterFields,
-  value,
+  value: rowValue,
   children,
   className,
   table,
@@ -80,6 +81,16 @@ export function DataTableSheetRowAction<
   const column = table.getColumn(fieldValue.toString());
 
   if (!field || !column) return null;
+
+  // Regression: an array column arrived as its members joined (`"a,b"`),
+  // which is no member: a checkbox filter by it matched nothing, and an
+  // exclusion by it left the row in.
+  const members = Array.isArray(rowValue) ? rowValue : [rowValue];
+  const value = Array.isArray(rowValue) ? String(rowValue) : rowValue;
+  const withMembers = (list: unknown[]) => [
+    ...list,
+    ...members.filter((member) => !list.includes(member)),
+  ];
 
   // The operators the field's filter reads (`field.withOperators`). An item
   // is only offered for one of these: any other is not a filter at all.
@@ -110,11 +121,7 @@ export function DataTableSheetRowAction<
                   current.operator === null && Array.isArray(current.value)
                     ? current.value
                     : [];
-                const newValue = filterValue.includes(value)
-                  ? filterValue
-                  : [...filterValue, value];
-
-                column?.setFilterValue(newValue);
+                column?.setFilterValue(withMembers(filterValue));
               }}
             >
               <Search />
@@ -132,9 +139,7 @@ export function DataTableSheetRowAction<
                       : [];
                   column?.setFilterValue({
                     operator: "not",
-                    value: excluded.includes(value)
-                      ? excluded
-                      : [...excluded, value],
+                    value: withMembers(excluded),
                   });
                 }}
               >

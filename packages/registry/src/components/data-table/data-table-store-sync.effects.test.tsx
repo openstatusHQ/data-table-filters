@@ -108,10 +108,16 @@ function render(filterFields = fields(), defaultSorting: Sort[] = []) {
   setState ??= vi.spyOn(adapter, "setState");
 }
 
-/** A change the table did not make: what "back" does through nuqs. */
+/**
+ * A change the table did not make: what "back" does through nuqs.
+ *
+ * `act` returns after the synchronization ran, so a write the table sent back
+ * is already among the calls: the change itself has to be the only one.
+ */
 function store(partial: State) {
-  act(() => adapter.setState(partial));
   setState.mockClear();
+  act(() => adapter.setState(partial));
+  expect(setState.mock.calls).toEqual([[partial]]);
 }
 
 beforeEach(() => {
@@ -134,7 +140,6 @@ describe("useDataTableStoreSync, store → table", () => {
       { id: "level", value: ["error"] },
       { id: "host", value: { operator: "not", value: "api" } },
     ]);
-    expect(setState).not.toHaveBeenCalled();
   });
 
   it("drops a filter the store no longer has", () => {
@@ -144,7 +149,6 @@ describe("useDataTableStoreSync, store → table", () => {
     expect(table.columnFilters).toEqual([{ id: "level", value: ["error"] }]);
     store({ level: [] });
     expect(table.columnFilters).toEqual([]);
-    expect(setState).not.toHaveBeenCalled();
   });
 
   it("still sends what the table changes, once", () => {
@@ -171,6 +175,8 @@ describe("useDataTableStoreSync, store → table", () => {
       adapter.setState({ level: ["warn"] });
       root.render(<App filterFields={fields()} defaultSorting={[]} />);
     });
+    // the change itself, and nothing sent back
+    expect(setState.mock.calls).toEqual([[{ level: ["warn"] }]]);
     setState.mockClear();
     render(fields());
     expect(table.columnFilters).toEqual([{ id: "level", value: ["warn"] }]);
@@ -195,7 +201,6 @@ describe("useDataTableStoreSync, store → table", () => {
     store({ sort: null, uuid: null });
     expect(table.sorting).toEqual([]);
     expect(table.rowSelection).toEqual({});
-    expect(setState).not.toHaveBeenCalled();
   });
 
   it("keeps a default sort the store never held", () => {

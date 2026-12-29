@@ -193,6 +193,15 @@ function renderSheetValue(
   }
 }
 
+function isScalarList(
+  value: unknown,
+): value is readonly (string | number | boolean)[] {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => ["string", "number", "boolean"].includes(typeof item))
+  );
+}
+
 // v9 requires `TData extends RowData` (`Record<string, any> | Array<any>`).
 // A details sheet indexes its row by field name, so the object half of that
 // union is the accurate constraint here.
@@ -258,7 +267,10 @@ export function DataTableSheetContent<
                 fieldValue={field.id}
                 filterFields={filterFields}
                 value={
-                  typeof rawValue === "boolean" || typeof rawValue === "number"
+                  typeof rawValue === "boolean" ||
+                  typeof rawValue === "number" ||
+                  // an array column's members, each a value of its filter
+                  isScalarList(rawValue)
                     ? rawValue
                     : String(rawValue)
                 }

@@ -20,11 +20,13 @@ export function DataTableFilterResetButton<TData>({
   );
 
   // TODO: check if we could useMemo
-  const filters = filterValue
-    ? Array.isArray(filterValue)
-      ? filterValue
-      : [filterValue]
-    : [];
+  // Absent, not falsy: `latency:>=0` is a filter, and its `0` is one value.
+  const filters =
+    filterValue === undefined || filterValue === null || filterValue === ""
+      ? []
+      : Array.isArray(filterValue)
+        ? filterValue
+        : [filterValue];
 
   if (filters.length === 0) return null;
 

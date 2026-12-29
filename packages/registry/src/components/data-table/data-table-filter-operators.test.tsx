@@ -6,6 +6,7 @@ import { DataTableFilterInput } from "@dtf/registry/components/data-table/data-t
 import { DataTableFilterResetButton } from "@dtf/registry/components/data-table/data-table-filter-reset-button";
 import { DataTableFilterSlider } from "@dtf/registry/components/data-table/data-table-filter-slider";
 import { DataTableContext } from "@dtf/registry/components/data-table/data-table-provider";
+import { DataTableSheetContent } from "@dtf/registry/components/data-table/data-table-sheet/data-table-sheet-content";
 import { DataTableSheetRowAction } from "@dtf/registry/components/data-table/data-table-sheet/data-table-sheet-row-action";
 import type { DataTableFilterField } from "@dtf/registry/components/data-table/types";
 import { operatorLabel } from "@dtf/registry/components/data-table/utils";
@@ -315,6 +316,27 @@ describe("DataTableFilterResetButton with an operator", () => {
   it("counts a plain list as before", () => {
     render({ level: ["error", "warn", "info"] }, field);
     expect(count()).toBe("3");
+  });
+
+  // Regression: the value under the operator was tested for truth, so
+  // `latency:>=0` had no reset button while it filtered.
+  it.each([
+    ["a comparison with zero", { operator: "gte", value: 0 }],
+    ["a slider's comparison with zero", { operator: "lte", value: [0] }],
+    ["a plain zero", 0],
+    ["false", [false]],
+  ])("counts %s as one", (_, value) => {
+    render({ level: value }, field);
+    expect(count()).toBe("1");
+  });
+
+  it.each([
+    ["no filter", undefined],
+    ["an empty text", ""],
+    ["an empty list", []],
+  ])("is not there for %s", (_, value) => {
+    render({ level: value }, field);
+    expect(count()).toBeNull();
   });
 
   it("shows nothing without a filter", () => {
@@ -777,5 +799,71 @@ describe("DataTableSheetRowAction with operators enabled", () => {
     open("latency", 974, { store });
     choose("Less or equal than");
     expect(setFilterValue).toHaveBeenLastCalledWith([0, 974]);
+  });
+});
+
+// Regression: the sheet handed an array column to its menu as the members
+// joined (`"a,b"`), which is no member of any row: including it matched
+// nothing and excluding it left the row in.
+describe("DataTableSheetContent on an array column", () => {
+  type Tagged = { tags: string[] };
+  const filterFields: DataTableFilterField<Tagged>[] = [
+    { label: "Tags", value: "tags", type: "checkbox" },
+  ];
+  const schema: SchemaDefinition = {
+    tags: schemaField.withOperators(schemaField.array(schemaField.string()), [
+      "not",
+    ]),
+  };
+
+  function choose(label: string, current?: unknown) {
+    const column = { setFilterValue, getFilterValue: () => current };
+    act(() =>
+      root.render(
+        <StoreContext.Provider
+          value={{ schema, tableId: "test", adapter: {} as never }}
+        >
+          <DataTableSheetContent<Tagged, unknown>
+            data={{ tags: ["a", "b"] }}
+            table={{ getColumn: () => column } as never}
+            fields={[{ id: "tags", label: "Tags", type: "checkbox" }]}
+            filterFields={filterFields}
+          />
+        </StoreContext.Provider>,
+      ),
+    );
+    act(() => {
+      container
+        .querySelector("button")!
+        .dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+        );
+    });
+    const item = [...document.body.querySelectorAll('[role="menuitem"]')].find(
+      (el) => el.textContent?.startsWith(label),
+    );
+    if (!item) throw new Error(`no "${label}" item`);
+    clickOn(item);
+  }
+
+  it("excludes each member, not the list as one text", () => {
+    choose("Exclude");
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "not",
+      value: ["a", "b"],
+    });
+  });
+
+  it("adds the members a negated list does not have yet", () => {
+    choose("Exclude", { operator: "not", value: ["b", "c"] });
+    expect(setFilterValue).toHaveBeenLastCalledWith({
+      operator: "not",
+      value: ["b", "c", "a"],
+    });
+  });
+
+  it("includes each member", () => {
+    choose("Include", ["b"]);
+    expect(setFilterValue).toHaveBeenLastCalledWith(["b", "a"]);
   });
 });

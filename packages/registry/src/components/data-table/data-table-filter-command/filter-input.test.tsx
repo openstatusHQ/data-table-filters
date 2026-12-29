@@ -49,11 +49,18 @@ const S = COMMAND_SLOT;
 const onValueChange = vi.fn();
 const onTextInput = vi.fn();
 const onBlur = vi.fn();
+const onFilterRemove = vi.fn();
 let container: HTMLDivElement;
 let root: Root;
 let setValue: (value: string) => void;
 
-function Harness({ initial }: { initial: string }) {
+function Harness({
+  initial,
+  readOnly,
+}: {
+  initial: string;
+  readOnly?: boolean;
+}) {
   const [value, set] = useState(initial);
   setValue = set;
   return (
@@ -67,14 +74,16 @@ function Harness({ initial }: { initial: string }) {
           set(next);
         }}
         onTextInput={onTextInput}
+        onFilterRemove={onFilterRemove}
         onBlur={onBlur}
+        readOnly={readOnly}
       />
     </Command>
   );
 }
 
-function render(initial: string) {
-  act(() => root.render(<Harness initial={initial} />));
+function render(initial: string, readOnly?: boolean) {
+  act(() => root.render(<Harness initial={initial} readOnly={readOnly} />));
   const input = container.querySelector("input");
   if (!input) throw new Error("no input");
   return input;
@@ -103,6 +112,7 @@ beforeEach(() => {
   onValueChange.mockClear();
   onTextInput.mockClear();
   onBlur.mockClear();
+  onFilterRemove.mockClear();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -177,6 +187,31 @@ describe("DataTableFilterCommandInput", () => {
       );
     });
     expect(onValueChange).toHaveBeenLastCalledWith("free host:api");
+  });
+
+  // Regression: the removal was reported as typing, with the caret next to
+  // the filter that followed. That made it the word being typed, and the
+  // table kept the removed filter until the command closed.
+  it("reports a removed filter as that, not as typing", () => {
+    render("level:error host:api");
+    act(() => {
+      removeButtons()[0].dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    expect(onValueChange).toHaveBeenLastCalledWith("host:api");
+    expect(onFilterRemove).toHaveBeenCalledTimes(1);
+    expect(onTextInput).not.toHaveBeenCalled();
+  });
+
+  // Regression: a value with an em space of its own (the sidebar takes one)
+  // never equalled the held text read back as plain, and the text was set
+  // again on every render until React gave up.
+  it("takes a value that has an em space of its own", () => {
+    const input = render(`host:"a${S}b c" level:error`);
+    expect(input.value).toBe(`host:"a${S}b c"${S}level:error`);
+    act(() => setValue(`free${S}text`));
+    expect(input.value).toBe(`free${S}text`);
   });
 
   it("keeps the focus in the input when a button is pressed", () => {
@@ -282,6 +317,30 @@ describe("DataTableFilterCommandInput", () => {
     });
     expect(setData).toHaveBeenCalledWith("text/plain", " host:api");
     expect(onValueChange).toHaveBeenLastCalledWith("level:error rest");
+    // without `execCommand` no input event follows: the cut says so itself
+    expect(onTextInput).toHaveBeenLastCalledWith({
+      value: "level:error rest",
+      caretPosition: 11,
+    });
+    expect(onFilterRemove).not.toHaveBeenCalled();
+  });
+
+  it("keeps the text of a read-only input", () => {
+    const input = render("level:error host:api rest", true);
+    expect(removeButtons()).toHaveLength(0);
+
+    input.setSelectionRange(11, 20);
+    const setData = vi.fn();
+    act(() => {
+      input.dispatchEvent(
+        Object.assign(new Event("cut", { bubbles: true, cancelable: true }), {
+          clipboardData: { setData },
+        }),
+      );
+    });
+    // still copied
+    expect(setData).toHaveBeenCalledWith("text/plain", " host:api");
+    expect(onValueChange).not.toHaveBeenCalled();
   });
 
   it("marks the input invalid when a filter is", () => {

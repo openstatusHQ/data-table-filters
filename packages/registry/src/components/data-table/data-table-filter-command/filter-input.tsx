@@ -287,8 +287,14 @@ type DataTableFilterCommandInputProps = Omit<
   segments: CommandInputSegment[];
   /** The segments of any other text, to tell which of its spaces end a filter. */
   getSegments: (input: string) => CommandInputSegment[];
-  /** The text and the caret after something was typed, pasted or removed. */
+  /** The text and the caret after something was typed, pasted or cut. */
   onTextInput?: (state: { value: string; caretPosition: number }) => void;
+  /**
+   * A filter was removed by its button. Reported instead of `onTextInput`:
+   * the caret is then next to whatever followed the filter, which nobody is
+   * typing.
+   */
+  onFilterRemove?: () => void;
 };
 
 /**
@@ -312,6 +318,7 @@ export function DataTableFilterCommandInput({
   value,
   onValueChange,
   onTextInput,
+  onFilterRemove,
   ref,
   onScroll,
   onSelect,
@@ -329,16 +336,26 @@ export function DataTableFilterCommandInput({
   // React, past the browser's undo history and with the caret thrown to the
   // end. So the slots are only recomputed when the text was changed from
   // outside (a suggestion picked, the filters serialized on close).
-  const [held, setHeld] = React.useState(() => slotCommandInput(segments));
-  let display = held;
-  if (toPlainCommandInput(held) !== value) {
+  //
+  // "From outside" is a `value` other than the one the held text was made
+  // for. Regression: it used to be the held text read back as plain, which
+  // never equals a value that has an em space of its own (`host:"a b"`
+  // from the sidebar), so the text was set again on every render.
+  const [held, setHeld] = React.useState(() => ({
+    text: slotCommandInput(segments),
+    value,
+  }));
+  let display = held.text;
+  if (held.value !== value) {
     display = slotCommandInput(segments);
-    setHeld(display);
+    setHeld({ text: display, value });
   }
 
   // an edit of ours is under way: the selection is not the user's until it
   // is done
   const editing = React.useRef(false);
+  // a filter's button is removing it: reported by `onFilterRemove`
+  const removing = React.useRef(false);
   const latest = React.useRef({ getSegments, onTextInput });
   React.useLayoutEffect(() => {
     latest.current = { getSegments, onTextInput };
@@ -378,7 +395,15 @@ export function DataTableFilterCommandInput({
       if (timer || composing || input.value === slotted(input.value)) return;
       timer = setTimeout(() => {
         timer = undefined;
-        if (composing || input.value === slotted(input.value)) return;
+        // `execCommand` edits whatever has the focus: once that is another
+        // field, the slot would be written into it
+        if (
+          composing ||
+          document.activeElement !== input ||
+          input.value === slotted(input.value)
+        ) {
+          return;
+        }
         // undo and redo step over the state between an edit and its slots
         if (inputType === "historyUndo" || inputType === "historyRedo") {
           const before = input.value;
@@ -481,18 +506,28 @@ export function DataTableFilterCommandInput({
     };
   }, []);
 
-  /** Removes a range as one edit the browser can undo. */
-  const removeRange = (start: number, end: number) => {
+  /**
+   * Removes a range as one edit the browser can undo. `filter` says the range
+   * is a filter removed by its button.
+   */
+  const removeRange = (start: number, end: number, filter = false) => {
     const input = inputRef.current;
-    if (!input) return;
+    // an input that cannot be edited keeps its text, cut and buttons included
+    if (!input || input.readOnly || input.disabled) return;
     input.focus();
     input.setSelectionRange(start, end);
+    removing.current = filter;
     if (
       typeof document.execCommand !== "function" ||
       !document.execCommand("delete")
     ) {
-      onValueChange(value.slice(0, start) + value.slice(end));
+      // no input event follows this one: say what a deletion would have
+      const next = value.slice(0, start) + value.slice(end);
+      onValueChange(next);
+      if (!filter) onTextInput?.({ value: next, caretPosition: start });
     }
+    removing.current = false;
+    if (filter) onFilterRemove?.();
   };
 
   // the clipboard gets plain spaces
@@ -531,9 +566,9 @@ export function DataTableFilterCommandInput({
         value={display}
         onValueChange={(text) => {
           const plain = toPlainCommandInput(text);
-          setHeld(text);
+          setHeld({ text, value: plain });
           onValueChange(plain);
-          if (editing.current) return;
+          if (editing.current || removing.current) return;
           onTextInput?.({
             value: plain,
             caretPosition: inputRef.current?.selectionStart ?? plain.length,
@@ -593,8 +628,12 @@ export function DataTableFilterCommandInput({
             segments={segments}
             text={display}
             decorative
-            onRemove={(index) =>
-              removeRange(...getCommandFilterRange(segments, index))
+            // no button on an input that cannot be edited
+            onRemove={
+              props.readOnly || props.disabled
+                ? undefined
+                : (index) =>
+                    removeRange(...getCommandFilterRange(segments, index), true)
             }
           />
         </span>

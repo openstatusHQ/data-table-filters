@@ -217,12 +217,22 @@ export function DataTableFilterCommand({
         )}
         onClick={(e) => {
           // the caret goes where the click was; past the text, to its end
-          caretRef.current =
-            getCommandCaretFromPoint(
-              e.currentTarget.querySelector("button"),
-              e.clientX,
-              e.clientY,
-            ) ?? Infinity;
+          const caret = getCommandCaretFromPoint(
+            e.currentTarget.querySelector("button"),
+            e.clientX,
+            e.clientY,
+          );
+          caretRef.current = caret ?? Infinity;
+          // the word the caret is put into is the one being edited: its
+          // suggestions show, as they do once something is typed there
+          if (caret !== null) {
+            setCurrentWord(
+              getWordByCaretPosition({
+                value: inputValue,
+                caretPosition: Math.min(caret, inputValue.length),
+              }),
+            );
+          }
           setOpen(true);
         }}
         {...commandFilterHoverProps}
@@ -310,6 +320,9 @@ export function DataTableFilterCommand({
               setLastSearches([...lastSearches, { search, timestamp }]);
               return;
             }}
+            // The filters follow the text at once, whatever word the caret
+            // is left next to: while a word is being typed they wait for it.
+            onFilterRemove={() => setCurrentWord("")}
             onTextInput={({ value, caretPosition }) => {
               const word = getWordByCaretPosition({
                 value,

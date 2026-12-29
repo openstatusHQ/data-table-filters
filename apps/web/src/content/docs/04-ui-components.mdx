@@ -155,8 +155,10 @@ the closed bar:
   On the closed bar it resets the column's filter without opening the command.
   `Tab` moves from the input to each `x`, `Enter` or `Space` presses it, and
   `Esc` goes back to the input.
-- **Invalid** — a value the field cannot read, or an operator it does not
-  take, gets a wavy underline and is not applied.
+- **Invalid** — a filter the table would ignore or match nothing by gets a
+  wavy underline. A value the field cannot read, or an operator it does not
+  take, is not applied; a checkbox value outside its options is applied and
+  matches no row.
 - **Editing** — the field is one plain `<input>`, so a click lands on the
   character under it, and selection, undo, copy and paste work as in any text
   field. Copied text has plain spaces.
