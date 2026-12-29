@@ -336,14 +336,21 @@ export function replaceCommandInputText(
     );
     return false;
   }
-  // Regression: text put in front of a space that was there already left the
-  // caret before that space, and what was typed next joined the pick
-  // (`level:errorhost:`). The caret goes past it, as it does past a space the
-  // pick brings along. Not after a word that is still being typed (`level:`).
-  const caret = start + insert.length;
-  const next = input.value[caret];
-  if (finished && insert && (next === COMMAND_SLOT || next === " ")) {
-    input.setSelectionRange(caret + 1, caret + 1);
+  // The caret goes to the end of the word the edit is in, not to the end of
+  // what was put in. Regression: only what differs is put in, so a pick that
+  // ends like the text it replaces (`or` to `error`) left the caret in the
+  // middle of the word (`err|or`).
+  const isSpace = (char: string | undefined) =>
+    char === COMMAND_SLOT || char === " ";
+  let caret = start + insert.length;
+  while (caret < input.value.length && !isSpace(input.value[caret])) caret++;
+  // Regression: a finished word in front of a space that was there already
+  // left the caret before that space, and what was typed next joined the
+  // pick (`level:errorhost:`). The caret goes past it, as it does past a
+  // space the pick brings along.
+  if (finished && insert && isSpace(input.value[caret])) caret++;
+  if (input.selectionStart !== caret || input.selectionEnd !== caret) {
+    input.setSelectionRange(caret, caret);
   }
   return true;
 }

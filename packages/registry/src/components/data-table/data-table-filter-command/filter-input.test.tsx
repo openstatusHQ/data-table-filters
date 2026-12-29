@@ -697,6 +697,22 @@ describe("replaceCommandInputText", () => {
     expect(selection()).toEqual([11, 11]);
   });
 
+  // Regression: `or` to `error` puts in `err` only, and the caret was left
+  // behind it (`err|or`).
+  it("puts the caret past a word that ends like the one it replaces", () => {
+    make(`level:or${S}host:api${S}`);
+    execCommand.mockImplementation((_command, _ui, text) => {
+      expect(selection()).toEqual([6, 6]);
+      input.setRangeText(text ?? "", 6, 6, "end");
+      return true;
+    });
+    expect(
+      replaceCommandInputText(input, `level:error${S}host:api${S}`, true),
+    ).toBe(true);
+    expect(execCommand).toHaveBeenCalledWith("insertText", false, "err");
+    expect(selection()).toEqual([12, 12]);
+  });
+
   it("keeps the caret in a word that is still being typed", () => {
     make(`lev${S}host:api${S}`);
     execCommand.mockImplementation((_command, _ui, text) => {
