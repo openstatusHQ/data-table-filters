@@ -298,6 +298,8 @@ export function DataTableFilterCommandHighlight({
 export function replaceCommandInputText(
   input: HTMLInputElement | null | undefined,
   text: string,
+  /** The edit ends a word: the caret goes past the space that follows it. */
+  finished = false,
 ): boolean {
   if (!input || input.readOnly || input.disabled) return false;
   // an editing command edits whatever has the focus
@@ -332,8 +334,18 @@ export function replaceCommandInputText(
       selectionEnd,
       selectionDirection ?? undefined,
     );
+    return false;
   }
-  return done;
+  // Regression: text put in front of a space that was there already left the
+  // caret before that space, and what was typed next joined the pick
+  // (`level:errorhost:`). The caret goes past it, as it does past a space the
+  // pick brings along. Not after a word that is still being typed (`level:`).
+  const caret = start + insert.length;
+  const next = input.value[caret];
+  if (finished && insert && (next === COMMAND_SLOT || next === " ")) {
+    input.setSelectionRange(caret + 1, caret + 1);
+  }
+  return true;
 }
 
 type DataTableFilterCommandInputProps = Omit<

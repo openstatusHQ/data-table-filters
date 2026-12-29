@@ -25,12 +25,18 @@ import { useState } from "react";
 export function SocialsFooter({
   showConfigurationDropdown,
   showOperators = false,
+  syntaxExamples = syntax,
   prefetchEnabled,
   adapterType,
 }: {
   showConfigurationDropdown: boolean;
   /** The table's filter schema has operators enabled. */
   showOperators?: boolean;
+  /**
+   * The basic syntax, with fields of the page's own table: an example for a
+   * field the table does not have filters nothing. Defaults to the logs demo.
+   */
+  syntaxExamples?: SyntaxExample[];
   prefetchEnabled: boolean;
   adapterType: AdapterType;
 }) {
@@ -44,7 +50,10 @@ export function SocialsFooter({
         </Button>
         <ModeToggle className="[&>svg]:h-4 [&>svg]:w-4" />
         <HotkeyDropdown />
-        <SyntaxDropdown showOperators={showOperators} />
+        <SyntaxDropdown
+          examples={syntaxExamples}
+          showOperators={showOperators}
+        />
         {showConfigurationDropdown ? (
           <ConfigurationDropdown
             prefetchEnabled={prefetchEnabled}
@@ -133,14 +142,16 @@ function HotkeyDropdown() {
   );
 }
 
-const syntax = [
+export type SyntaxExample = { description: string; example: string };
+
+const syntax: SyntaxExample[] = [
   { description: "Contains", example: "host:api" },
   { description: "Any of", example: "regions:ams,gru" },
   { description: "Range", example: "latency:100-500" },
   { description: "With spaces", example: 'host:"api server"' },
 ];
 
-const operators = [
+const operators: SyntaxExample[] = [
   { description: "Not", example: "level:!error" },
   { description: "Exactly", example: "host:=api.acme.com" },
   { description: "Not exactly", example: "host:!=api.acme.com" },
@@ -152,8 +163,14 @@ const operators = [
 ];
 
 /** What the command input reads. Not a menu of actions: nothing is clickable. */
-function SyntaxDropdown({ showOperators }: { showOperators: boolean }) {
-  const row = (item: { description: string; example: string }) => (
+function SyntaxDropdown({
+  examples,
+  showOperators,
+}: {
+  examples: SyntaxExample[];
+  showOperators: boolean;
+}) {
+  const row = (item: SyntaxExample) => (
     <div
       key={item.description}
       className="flex items-center justify-between gap-4 px-2 py-1.5 text-sm"
@@ -176,7 +193,7 @@ function SyntaxDropdown({ showOperators }: { showOperators: boolean }) {
       <DropdownMenuContent className="w-72" align="start">
         <DropdownMenuLabel>Filter Syntax</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {syntax.map(row)}
+        {examples.map(row)}
         {showOperators ? (
           <>
             <DropdownMenuSeparator />

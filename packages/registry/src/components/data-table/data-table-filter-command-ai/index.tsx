@@ -134,7 +134,9 @@ export function DataTableFilterAICommand({
         currentWord: word,
       }),
     );
-    if (!replaceCommandInputText(inputRef.current, text)) setInputValue(next);
+    if (!replaceCommandInputText(inputRef.current, text, word === "")) {
+      setInputValue(next);
+    }
     // after the edit: it reports the word at its caret
     setCurrentWord(word);
   };

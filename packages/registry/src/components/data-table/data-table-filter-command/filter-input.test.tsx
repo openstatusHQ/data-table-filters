@@ -681,6 +681,32 @@ describe("replaceCommandInputText", () => {
     expect(execCommand).toHaveBeenCalledWith("insertText", false, "ab");
   });
 
+  // Regression: the caret was left before the space, and what was typed next
+  // joined the picked value (`level:warnhost:`).
+  it("puts the caret past the space after a finished word", () => {
+    make(`level:error${S}host:api${S}`);
+    // jsdom edits nothing: the text is put in as a browser would
+    execCommand.mockImplementation((_command, _ui, text) => {
+      input.setRangeText(text ?? "", 6, 11, "end");
+      return true;
+    });
+    expect(
+      replaceCommandInputText(input, `level:warn${S}host:api${S}`, true),
+    ).toBe(true);
+    expect(input.value).toBe(`level:warn${S}host:api${S}`);
+    expect(selection()).toEqual([11, 11]);
+  });
+
+  it("keeps the caret in a word that is still being typed", () => {
+    make(`lev${S}host:api${S}`);
+    execCommand.mockImplementation((_command, _ui, text) => {
+      input.setRangeText(text ?? "", 3, 3, "end");
+      return true;
+    });
+    expect(replaceCommandInputText(input, `level:${S}host:api${S}`)).toBe(true);
+    expect(selection()).toEqual([6, 6]);
+  });
+
   it("deletes when nothing takes the place of the text", () => {
     make(`level:error${S}host:api${S}`);
     execCommand.mockImplementation(() => {

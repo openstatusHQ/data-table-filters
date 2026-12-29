@@ -313,6 +313,13 @@ function RemoteTable({
           showConfigurationDropdown={false}
           prefetchEnabled={false}
           adapterType="nuqs"
+          // the table is whatever the manifest describes: no field is known
+          syntaxExamples={[
+            { description: "Contains", example: "field:value" },
+            { description: "Any of", example: "field:a,b" },
+            { description: "Range", example: "field:1-5" },
+            { description: "With spaces", example: 'field:"a b"' },
+          ]}
         />
       }
     />
