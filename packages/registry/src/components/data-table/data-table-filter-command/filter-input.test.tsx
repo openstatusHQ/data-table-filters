@@ -161,6 +161,48 @@ describe("DataTableFilterCommandInput", () => {
     expect(onValueChange).toHaveBeenLastCalledWith("level:error x");
   });
 
+  describe("with a browser's `execCommand`", () => {
+    const execCommand = vi.fn(() => true);
+    const doc = document as { execCommand?: unknown };
+    let other: HTMLInputElement;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      execCommand.mockClear();
+      doc.execCommand = execCommand;
+      other = document.createElement("input");
+      document.body.appendChild(other);
+    });
+
+    afterEach(() => {
+      delete doc.execCommand;
+      other.remove();
+      vi.useRealTimers();
+    });
+
+    it("fixes the slots as an edit of the focused input", () => {
+      const input = render("");
+      input.focus();
+      type(input, "level:error x");
+      act(() => void vi.runAllTimers());
+      expect(execCommand).toHaveBeenCalledTimes(1);
+      expect(execCommand).toHaveBeenCalledWith("insertText", false, S);
+    });
+
+    // Regression: `execCommand` edits whatever has the focus. The fix is
+    // deferred, and once the focus had moved on, the slot was written into
+    // the field it had moved to.
+    it("fixes nothing once the focus is on another field", () => {
+      const input = render("");
+      input.focus();
+      type(input, "level:error x");
+      other.focus();
+      act(() => void vi.runAllTimers());
+      expect(execCommand).not.toHaveBeenCalled();
+      expect(other.value).toBe("");
+    });
+  });
+
   it("slots a text that is set from outside", () => {
     const input = render("");
     act(() => setValue("level:error host:api "));
