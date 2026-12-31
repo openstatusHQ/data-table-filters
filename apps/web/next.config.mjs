@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  serverExternalPackages: ["vibegarden"],
   // REMINDER: new react compiler to memoize the components
   // https://react.dev/learn/react-compiler
   reactCompiler: true,

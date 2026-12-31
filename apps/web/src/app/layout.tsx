@@ -11,6 +11,7 @@ import { ReactQueryProvider } from "@/providers/react-query";
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
 import PlausibleProvider from "next-plausible";
+import Script from "next/script";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 
 export const metadata: Metadata = {
@@ -55,6 +56,9 @@ export default function RootLayout({
             </NuqsAdapter>
           </ReactQueryProvider>
         </PlausibleProvider>
+        {process.env.NODE_ENV === "development" && (
+          <Script src="/vibegarden/bubble.js" strategy="afterInteractive" />
+        )}
       </body>
     </html>
   );
