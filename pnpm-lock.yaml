@@ -263,6 +263,9 @@ importers:
       typescript:
         specifier: ^5
         version: 5.7.2
+      vibegarden:
+        specifier: ^0.6.21
+        version: 0.6.21
       vite-tsconfig-paths:
         specifier: ^6.1.1
         version: 6.1.1(typescript@5.7.2)(vite@7.3.1(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.21.0)(yaml@2.7.0))
@@ -5508,6 +5511,11 @@ packages:
     engines: {node: '>=14.17'}
     hasBin: true
 
+  typescript@6.0.3:
+    resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
   unbox-primitive@1.1.0:
     resolution: {integrity: sha512-nWJ91DjeOkej/TA8pXQ3myruKpKEYgqvpw9lz4OPHj/NWFNluYrjbz9j01CJ8yKQd2g4jFoOkINCTW2I5LEEyw==}
     engines: {node: '>= 0.4'}
@@ -5608,6 +5616,11 @@ packages:
 
   vfile@6.0.3:
     resolution: {integrity: sha512-KzIbH/9tXat2u30jf+smMwFCsno4wHVdNmzFyL+T/L3UGqqk6JKfVqOFOZEpZSHADH1k40ab6NUIXZq422ov3Q==}
+
+  vibegarden@0.6.21:
+    resolution: {integrity: sha512-p2f1L3pFHuRWFIU1QJOXQgQJ5TLbSvylzjB8ciKphFriv6qRa9xd37Qftht24JxTWiRygGT5dW1OdbmYmg9zRQ==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   victory-vendor@37.3.6:
     resolution: {integrity: sha512-SbPDPdDBYp+5MJHhBCAyI7wKM3d5ivekigc2Dk2s7pgbZ9wIgIBYGVw4zGHBml/qTFbexrofXW6Gu4noGxrOwQ==}
@@ -11228,6 +11241,8 @@ snapshots:
 
   typescript@5.7.2: {}
 
+  typescript@6.0.3: {}
+
   unbox-primitive@1.1.0:
     dependencies:
       call-bound: 1.0.4
@@ -11347,6 +11362,10 @@ snapshots:
     dependencies:
       '@types/unist': 3.0.3
       vfile-message: 4.0.2
+
+  vibegarden@0.6.21:
+    dependencies:
+      typescript: 6.0.3
 
   victory-vendor@37.3.6:
     dependencies:
